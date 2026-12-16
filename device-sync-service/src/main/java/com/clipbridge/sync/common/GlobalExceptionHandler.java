@@ -53,6 +53,21 @@ public class GlobalExceptionHandler {
                 ));
     }
 
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<ApiErrorResponse> handleApiException(
+            ApiException ex,
+            HttpServletRequest request
+    ) {
+        HttpStatus status = ex.getStatus();
+        return ResponseEntity.status(status)
+                .body(ApiErrorResponse.of(
+                        status.value(),
+                        status.getReasonPhrase(),
+                        ex.getMessage(),
+                        request.getRequestURI()
+                ));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiErrorResponse> handleBadArgument(
             IllegalArgumentException ex,

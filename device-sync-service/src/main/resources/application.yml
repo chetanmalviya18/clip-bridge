@@ -48,6 +48,8 @@ springdoc:
 clipbridge:
   jwt:
     secret: ${CLIPBRIDGE_JWT_SECRET:dev-only-change-me-clipbridge-jwt-secret-min-32-chars-long}
+    user-token-expiration-ms: 604800000
+    device-token-expiration-ms: 2592000000
   internal:
     secret: ${CLIPBRIDGE_INTERNAL_SECRET:dev-only-change-me-clipbridge-internal-secret}
     vault-base-url: ${CLIPBRIDGE_VAULT_URL:http://localhost:8082}
