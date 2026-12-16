@@ -1,0 +1,27 @@
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Java / Maven
+target/
+*.jar
+!**/src/**/wrapper/*.jar
+hs_err_pid*
+
+# Node / Vite / React
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+
+# Local Desktop Agent Credentials
+.clipbridge/
