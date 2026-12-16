@@ -53,3 +53,5 @@ clipbridge:
     secret: ${CLIPBRIDGE_JWT_SECRET:dev-only-change-me-clipbridge-jwt-secret-min-32-chars-long}
   internal:
     secret: ${CLIPBRIDGE_INTERNAL_SECRET:dev-only-change-me-clipbridge-internal-secret}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
