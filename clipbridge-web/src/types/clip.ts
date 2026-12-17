@@ -8,6 +8,8 @@ export interface ClipMetadata {
   domain?: string;
   faviconUrl?: string;
   tags?: string[];
+  language?: string;
+  lineCount?: number;
   imageUrl?: string;
   mimeType?: string;
   sizeBytes?: number;
@@ -17,7 +19,7 @@ export interface LiveClipItem {
   clipUuid: string;
   userId: number;
   sourceDeviceUuid: string;
-  sourceDeviceName: string;
+  sourceDeviceName?: string;
   targetDeviceUuid: string | null;
   contentType: ClipContentType;
   rawContent: string;
@@ -27,6 +29,28 @@ export interface LiveClipItem {
   isOverdue?: boolean;
   metadata: ClipMetadata;
   createdAt: string;
+  openedAt?: string | null;
+}
+
+export type VaultTabKey = 'ALL' | 'UNOPENED' | 'OVERDUE' | 'CODE_CMD' | 'APPLIED' | 'ARCHIVED';
+
+export interface ClipQueryFilters {
+  status?: ClipStatus;
+  type?: ClipContentType;
+  isOverdue?: boolean;
+  isPinned?: boolean;
+  q?: string;
+  page?: number;
+  size?: number;
+}
+
+export interface ClipPageResponse {
+  content: LiveClipItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  hasNext: boolean;
 }
 
 export interface ClipUpdateEvent {
