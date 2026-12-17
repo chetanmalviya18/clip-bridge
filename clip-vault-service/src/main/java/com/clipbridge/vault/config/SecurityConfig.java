@@ -1,5 +1,6 @@
 package com.clipbridge.vault.config;
 
+import com.clipbridge.vault.security.InternalSecretFilter;
 import com.clipbridge.vault.security.JwtAuthenticationFilter;
 import com.clipbridge.vault.security.RestAuthenticationEntryPoint;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,15 +27,18 @@ import java.util.List;
 @EnableWebSecurity
 public class SecurityConfig {
 
+    private final InternalSecretFilter internalSecretFilter;
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final List<String> allowedOrigins;
 
     public SecurityConfig(
+            InternalSecretFilter internalSecretFilter,
             JwtAuthenticationFilter jwtAuthenticationFilter,
             RestAuthenticationEntryPoint authenticationEntryPoint,
             @Value("${clipbridge.cors.allowed-origins:http://localhost:5173}") String allowedOriginsCsv
     ) {
+        this.internalSecretFilter = internalSecretFilter;
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.authenticationEntryPoint = authenticationEntryPoint;
         this.allowedOrigins = Arrays.stream(allowedOriginsCsv.split(","))
@@ -58,8 +62,10 @@ public class SecurityConfig {
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**"
                         ).permitAll()
-                        .anyRequest().authenticated()
+                        .requestMatchers("/internal/**").hasRole("INTERNAL")
+                        .anyRequest().hasRole("USER")
                 )
+                .addFilterBefore(internalSecretFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .build();
     }
