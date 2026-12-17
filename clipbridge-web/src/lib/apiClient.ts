@@ -7,6 +7,7 @@ import type {
   PairingCodeResponse,
   UserSummary,
 } from '../types/auth';
+import type { ClipContentType, ClipPushResponse, ClipUploadResponse } from '../types/clip';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -31,7 +32,7 @@ async function request<T>(
   token?: string | null,
 ): Promise<T> {
   const headers = new Headers(options.headers);
-  if (options.body && !headers.has('Content-Type')) {
+  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (token) {
@@ -156,5 +157,54 @@ export const deviceApi = {
       { method: 'DELETE' },
       token,
     );
+  },
+};
+
+export const clipApi = {
+  pushClip(
+    token: string,
+    payload: { content: string; contentType?: ClipContentType; targetDeviceUuid?: string | null },
+  ): Promise<ClipPushResponse> {
+    return request<ClipPushResponse>(
+      '/api/v1/clips/push',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      token,
+    );
+  },
+
+  uploadScreenshot(
+    token: string,
+    file: File,
+    targetDeviceUuid?: string | null,
+  ): Promise<ClipUploadResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (targetDeviceUuid) {
+      formData.append('targetDeviceUuid', targetDeviceUuid);
+    }
+    return request<ClipUploadResponse>(
+      '/api/v1/clips/upload',
+      {
+        method: 'POST',
+        body: formData,
+      },
+      token,
+    );
+  },
+
+  async fetchImageBlobUrl(token: string, imageUrl: string): Promise<string> {
+    const response = await fetch(imageUrl, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!response.ok) {
+      throw new ApiError(response.status, 'Failed to load clip screenshot');
+    }
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
   },
 };

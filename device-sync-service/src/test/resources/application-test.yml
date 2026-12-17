@@ -18,3 +18,7 @@ management:
       enabled: false
     db:
       enabled: true
+clipbridge:
+  redis:
+    pubsub:
+      enabled: false

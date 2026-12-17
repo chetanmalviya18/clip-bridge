@@ -27,11 +27,23 @@ public class DeviceRevocationStore {
 
     public void markRevoked(String deviceUuid, Duration ttl) {
         redisTemplate.opsForValue().set(REVOKED_KEY_PREFIX + deviceUuid, "1", ttl);
-        redisTemplate.delete(ONLINE_KEY_PREFIX + deviceUuid);
+        markOffline(deviceUuid);
     }
 
     public void clearRevoked(String deviceUuid) {
         redisTemplate.delete(REVOKED_KEY_PREFIX + deviceUuid);
+    }
+
+    public void markOnline(String deviceUuid, Duration ttl) {
+        if (deviceUuid != null && !deviceUuid.isBlank()) {
+            redisTemplate.opsForValue().set(ONLINE_KEY_PREFIX + deviceUuid, "1", ttl);
+        }
+    }
+
+    public void markOffline(String deviceUuid) {
+        if (deviceUuid != null && !deviceUuid.isBlank()) {
+            redisTemplate.delete(ONLINE_KEY_PREFIX + deviceUuid);
+        }
     }
 
     public boolean isOnline(String deviceUuid) {
