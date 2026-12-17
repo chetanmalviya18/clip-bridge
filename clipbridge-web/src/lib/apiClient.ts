@@ -7,7 +7,15 @@ import type {
   PairingCodeResponse,
   UserSummary,
 } from '../types/auth';
-import type { ClipContentType, ClipPushResponse, ClipUploadResponse } from '../types/clip';
+import type {
+  ClipContentType,
+  ClipPageResponse,
+  ClipPushResponse,
+  ClipQueryFilters,
+  ClipStatus,
+  ClipUploadResponse,
+  LiveClipItem,
+} from '../types/clip';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -206,5 +214,52 @@ export const clipApi = {
     }
     const blob = await response.blob();
     return URL.createObjectURL(blob);
+  },
+
+  listClips(token: string, filters: ClipQueryFilters = {}): Promise<ClipPageResponse> {
+    const params = new URLSearchParams();
+    if (filters.status) params.set('status', filters.status);
+    if (filters.type) params.set('type', filters.type);
+    if (filters.isOverdue !== undefined) params.set('isOverdue', String(filters.isOverdue));
+    if (filters.isPinned !== undefined) params.set('isPinned', String(filters.isPinned));
+    if (filters.q && filters.q.trim()) params.set('q', filters.q.trim());
+    if (filters.page !== undefined) params.set('page', String(filters.page));
+    if (filters.size !== undefined) params.set('size', String(filters.size));
+    const query = params.toString();
+    return request<ClipPageResponse>(
+      `/api/v1/clips${query ? `?${query}` : ''}`,
+      { method: 'GET' },
+      token,
+    );
+  },
+
+  updateStatus(token: string, clipUuid: string, status: ClipStatus): Promise<LiveClipItem> {
+    return request<LiveClipItem>(
+      `/api/v1/clips/${encodeURIComponent(clipUuid)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      },
+      token,
+    );
+  },
+
+  updatePin(token: string, clipUuid: string, pinned: boolean): Promise<LiveClipItem> {
+    return request<LiveClipItem>(
+      `/api/v1/clips/${encodeURIComponent(clipUuid)}/pin`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ pinned }),
+      },
+      token,
+    );
+  },
+
+  deleteClip(token: string, clipUuid: string): Promise<void> {
+    return request<void>(
+      `/api/v1/clips/${encodeURIComponent(clipUuid)}`,
+      { method: 'DELETE' },
+      token,
+    );
   },
 };

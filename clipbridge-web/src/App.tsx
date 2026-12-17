@@ -1,13 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen';
 import { DevicesModal } from './components/DevicesModal';
 import { LiveClipFeed } from './components/LiveClipFeed';
 import { QuickSendBar } from './components/QuickSendBar';
-import { deviceApi, setUnauthorizedHandler } from './lib/apiClient';
+import { VaultFilters } from './components/VaultFilters';
+import { clipApi, deviceApi, setUnauthorizedHandler } from './lib/apiClient';
 import { clearAuthSession, loadAuthSession } from './lib/idbAuth';
 import { connectClipStomp, type StompConnectionState } from './lib/stompClient';
 import type { AuthSession, DeviceResponse } from './types/auth';
-import type { ClipUpdateEvent, LiveClipItem } from './types/clip';
+import type {
+  ClipQueryFilters,
+  ClipStatus,
+  ClipUpdateEvent,
+  LiveClipItem,
+  VaultTabKey,
+} from './types/clip';
+
+const PAGE_SIZE = 20;
 
 const CONNECTION_BADGE: Record<StompConnectionState, { label: string; dot: string }> = {
   connected: { label: 'Live Sync', dot: 'bg-emerald-400' },
@@ -15,19 +24,90 @@ const CONNECTION_BADGE: Record<StompConnectionState, { label: string; dot: strin
   disconnected: { label: 'Reconnecting', dot: 'bg-rose-400' },
 };
 
+function sortVaultClips(items: LiveClipItem[]): LiveClipItem[] {
+  return [...items].sort((a, b) => {
+    const pinDiff = Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned));
+    if (pinDiff !== 0) return pinDiff;
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  });
+}
+
+function clipMatchesView(clip: LiveClipItem, tab: VaultTabKey, query: string): boolean {
+  if (tab === 'UNOPENED' && clip.status !== 'UNOPENED') return false;
+  if (tab === 'OVERDUE' && !clip.isOverdue) return false;
+  if (tab === 'CODE_CMD' && clip.contentType !== 'CODE' && clip.contentType !== 'COMMAND') {
+    return false;
+  }
+  if (tab === 'APPLIED' && clip.status !== 'APPLIED') return false;
+  if (tab === 'ARCHIVED' && clip.status !== 'ARCHIVED') return false;
+
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return true;
+  return (
+    clip.rawContent.toLowerCase().includes(trimmed) ||
+    (clip.metadata?.title ?? '').toLowerCase().includes(trimmed) ||
+    (clip.metadata?.domain ?? '').toLowerCase().includes(trimmed)
+  );
+}
+
+function buildFilterParams(tab: VaultTabKey, query: string, page: number): ClipQueryFilters {
+  const base: ClipQueryFilters = {
+    q: query.trim() || undefined,
+    page,
+    size: PAGE_SIZE,
+  };
+  switch (tab) {
+    case 'UNOPENED':
+      return { ...base, status: 'UNOPENED' };
+    case 'OVERDUE':
+      return { ...base, isOverdue: true };
+    case 'APPLIED':
+      return { ...base, status: 'APPLIED' };
+    case 'ARCHIVED':
+      return { ...base, status: 'ARCHIVED' };
+    default:
+      return base;
+  }
+}
+
 export function App() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [hydrating, setHydrating] = useState(true);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [devices, setDevices] = useState<DeviceResponse[]>([]);
   const [clips, setClips] = useState<LiveClipItem[]>([]);
+  const [totalElements, setTotalElements] = useState(0);
+  const [page, setPage] = useState(0);
+  const [hasNext, setHasNext] = useState(false);
+  const [loadingClips, setLoadingClips] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [busyClipUuid, setBusyClipUuid] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<VaultTabKey>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [overdueCount, setOverdueCount] = useState(0);
   const [wsState, setWsState] = useState<StompConnectionState>('disconnected');
   const [shareBanner, setShareBanner] = useState<string | null>(null);
+
+  const activeTabRef = useRef(activeTab);
+  const searchQueryRef = useRef(searchQuery);
+  activeTabRef.current = activeTab;
+  searchQueryRef.current = searchQuery;
+
+  const deviceNamesByUuid = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const d of devices) {
+      map[d.deviceUuid] = d.deviceName;
+    }
+    return map;
+  }, [devices]);
 
   const handleSignOut = useCallback(async () => {
     setDevicesOpen(false);
     setClips([]);
     setDevices([]);
+    setTotalElements(0);
+    setOverdueCount(0);
     setSession(null);
     await clearAuthSession();
   }, []);
@@ -66,34 +146,110 @@ export function App() {
     };
   }, []);
 
+  const refreshOverdueCount = useCallback((token: string) => {
+    clipApi
+      .listClips(token, { isOverdue: true, page: 0, size: 1 })
+      .then((res) => setOverdueCount(res.totalElements))
+      .catch(() => {
+        // Ignored
+      });
+  }, []);
+
+  const fetchVaultPage = useCallback(
+    async (token: string, tab: VaultTabKey, query: string, pageNum: number, append: boolean) => {
+      if (append) setLoadingMore(true);
+      else setLoadingClips(true);
+      setActionError(null);
+
+      try {
+        if (tab === 'CODE_CMD') {
+          const base = buildFilterParams(tab, query, pageNum);
+          const [codeRes, cmdRes] = await Promise.all([
+            clipApi.listClips(token, { ...base, type: 'CODE' }),
+            clipApi.listClips(token, { ...base, type: 'COMMAND' }),
+          ]);
+          const merged = sortVaultClips([...codeRes.content, ...cmdRes.content]);
+          setClips((prev) => {
+            if (!append) return merged;
+            const byId = new Map(prev.map((c) => [c.clipUuid, c]));
+            merged.forEach((c) => byId.set(c.clipUuid, c));
+            return sortVaultClips(Array.from(byId.values()));
+          });
+          setTotalElements(codeRes.totalElements + cmdRes.totalElements);
+          setHasNext(codeRes.hasNext || cmdRes.hasNext);
+          setPage(pageNum);
+        } else {
+          const res = await clipApi.listClips(token, buildFilterParams(tab, query, pageNum));
+          setClips((prev) => {
+            if (!append) return sortVaultClips(res.content);
+            const byId = new Map(prev.map((c) => [c.clipUuid, c]));
+            res.content.forEach((c) => byId.set(c.clipUuid, c));
+            return sortVaultClips(Array.from(byId.values()));
+          });
+          setTotalElements(res.totalElements);
+          setHasNext(res.hasNext);
+          setPage(res.page);
+        }
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Failed to load clip vault');
+      } finally {
+        setLoadingClips(false);
+        setLoadingMore(false);
+      }
+    },
+    [],
+  );
+
   const mergeClip = useCallback((incoming: LiveClipItem) => {
+    const matches = clipMatchesView(incoming, activeTabRef.current, searchQueryRef.current);
+    if (!matches) return;
     setClips((prev) => {
       if (prev.some((c) => c.clipUuid === incoming.clipUuid)) {
         return prev;
       }
-      return [incoming, ...prev];
+      setTotalElements((count) => count + 1);
+      return sortVaultClips([incoming, ...prev]);
     });
   }, []);
 
-  const applyClipUpdate = useCallback((update: ClipUpdateEvent) => {
-    if (update.eventType === 'DELETED') {
-      setClips((prev) => prev.filter((c) => c.clipUuid !== update.clipUuid));
-      return;
-    }
-    setClips((prev) =>
-      prev.map((c) =>
-        c.clipUuid === update.clipUuid
-          ? {
-              ...c,
-              status: update.status ?? c.status,
-              isPinned: update.isPinned ?? c.isPinned,
-              isOverdue: update.isOverdue ?? c.isOverdue,
-              metadata: update.metadata ? { ...c.metadata, ...update.metadata } : c.metadata,
-            }
-          : c,
-      ),
-    );
-  }, []);
+  const applyClipUpdate = useCallback(
+    (update: ClipUpdateEvent) => {
+      if (update.eventType === 'DELETED') {
+        setClips((prev) => {
+          const next = prev.filter((c) => c.clipUuid !== update.clipUuid);
+          if (next.length !== prev.length) {
+            setTotalElements((count) => Math.max(0, count - 1));
+          }
+          return next;
+        });
+        if (session) refreshOverdueCount(session.deviceToken);
+        return;
+      }
+
+      setClips((prev) => {
+        const updated = prev
+          .map((c) =>
+            c.clipUuid === update.clipUuid
+              ? {
+                  ...c,
+                  status: update.status ?? c.status,
+                  isPinned: update.isPinned ?? c.isPinned,
+                  isOverdue: update.isOverdue ?? c.isOverdue,
+                  openedAt: update.openedAt !== undefined ? update.openedAt : c.openedAt,
+                  metadata: update.metadata ? { ...c.metadata, ...update.metadata } : c.metadata,
+                }
+              : c,
+          )
+          .filter((c) => clipMatchesView(c, activeTabRef.current, searchQueryRef.current));
+        return sortVaultClips(updated);
+      });
+
+      if (session && (update.eventType === 'OVERDUE' || update.eventType === 'STATUS_UPDATED')) {
+        refreshOverdueCount(session.deviceToken);
+      }
+    },
+    [session, refreshOverdueCount],
+  );
 
   useEffect(() => {
     if (!session) return;
@@ -105,6 +261,8 @@ export function App() {
         // Ignored; unauthorized handler signs out on 401
       });
 
+    refreshOverdueCount(session.deviceToken);
+
     const disconnect = connectClipStomp({
       token: session.deviceToken,
       onClip: mergeClip,
@@ -115,7 +273,65 @@ export function App() {
     return () => {
       disconnect();
     };
-  }, [session, mergeClip, applyClipUpdate]);
+  }, [session, mergeClip, applyClipUpdate, refreshOverdueCount]);
+
+  useEffect(() => {
+    if (!session) return;
+    void fetchVaultPage(session.deviceToken, activeTab, searchQuery, 0, false);
+  }, [session, activeTab, searchQuery, fetchVaultPage]);
+
+  async function handleChangeStatus(clipUuid: string, status: ClipStatus) {
+    if (!session) return;
+    setBusyClipUuid(clipUuid);
+    setActionError(null);
+    try {
+      const updated = await clipApi.updateStatus(session.deviceToken, clipUuid, status);
+      setClips((prev) =>
+        sortVaultClips(
+          prev
+            .map((c) => (c.clipUuid === clipUuid ? { ...c, ...updated } : c))
+            .filter((c) => clipMatchesView(c, activeTab, searchQuery)),
+        ),
+      );
+      refreshOverdueCount(session.deviceToken);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update clip status');
+    } finally {
+      setBusyClipUuid(null);
+    }
+  }
+
+  async function handleTogglePin(clipUuid: string, pinned: boolean) {
+    if (!session) return;
+    setBusyClipUuid(clipUuid);
+    setActionError(null);
+    try {
+      const updated = await clipApi.updatePin(session.deviceToken, clipUuid, pinned);
+      setClips((prev) =>
+        sortVaultClips(prev.map((c) => (c.clipUuid === clipUuid ? { ...c, ...updated } : c))),
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update pin');
+    } finally {
+      setBusyClipUuid(null);
+    }
+  }
+
+  async function handleDeleteClip(clipUuid: string) {
+    if (!session) return;
+    setBusyClipUuid(clipUuid);
+    setActionError(null);
+    try {
+      await clipApi.deleteClip(session.deviceToken, clipUuid);
+      setClips((prev) => prev.filter((c) => c.clipUuid !== clipUuid));
+      setTotalElements((count) => Math.max(0, count - 1));
+      refreshOverdueCount(session.deviceToken);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete clip');
+    } finally {
+      setBusyClipUuid(null);
+    }
+  }
 
   if (hydrating) {
     return (
@@ -186,11 +402,56 @@ export function App() {
 
         <QuickSendBar session={session} devices={devices} onSentClip={mergeClip} />
 
-        <div className="space-y-2">
+        <VaultFilters
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          overdueCount={overdueCount}
+        />
+
+        {actionError && (
+          <div className="flex items-center justify-between rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="font-semibold text-rose-300 hover:underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <div className="space-y-3">
           <h2 className="text-sm font-semibold text-slate-300">
-            Live Session Feed ({clips.length})
+            Clip Vault ({totalElements})
           </h2>
-          <LiveClipFeed token={session.deviceToken} clips={clips} />
+          <LiveClipFeed
+            token={session.deviceToken}
+            clips={clips}
+            deviceNamesByUuid={deviceNamesByUuid}
+            loading={loadingClips}
+            busyClipUuid={busyClipUuid}
+            onChangeStatus={handleChangeStatus}
+            onTogglePin={handleTogglePin}
+            onDeleteClip={handleDeleteClip}
+          />
+
+          {hasNext && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() =>
+                  void fetchVaultPage(session.deviceToken, activeTab, searchQuery, page + 1, true)
+                }
+                className="rounded-xl border border-slate-700 bg-slate-900 px-5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                {loadingMore ? 'Loading more...' : 'Load More'}
+              </button>
+            </div>
+          )}
         </div>
       </main>
 
