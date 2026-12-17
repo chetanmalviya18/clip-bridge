@@ -5,9 +5,6 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-import java.awt.GraphicsEnvironment;
-import java.awt.SystemTray;
-
 /**
  * Entrypoint for the standalone ClipBridge Desktop Java 21 SystemTray daemon.
  */
@@ -16,9 +13,20 @@ import java.awt.SystemTray;
 public final class Main {
 
     public static void main(String[] args) {
-        AgentConfig config = AgentConfig.defaults();
-        boolean traySupported = !GraphicsEnvironment.isHeadless() && SystemTray.isSupported();
-        log.info("ClipBridge Desktop Agent initialized (serverUrl={}, pollMs={}, traySupported={})",
-                config.serverUrl(), config.pollIntervalMs(), traySupported);
+        AgentConfig config = AgentConfig.fromArgs(args);
+        AgentController controller = new AgentController(config);
+        Runtime.getRuntime().addShutdownHook(new Thread(controller::shutdown, "clipbridge-agent-shutdown"));
+
+        try {
+            controller.start();
+            controller.awaitShutdown();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            controller.shutdown();
+        } catch (Exception ex) {
+            log.error("ClipBridge Desktop Agent exited with error: {}", ex.getMessage(), ex);
+            controller.shutdown();
+            System.exit(1);
+        }
     }
 }
