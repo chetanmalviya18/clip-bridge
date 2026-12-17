@@ -1,69 +1,105 @@
-# ClipBridge
+# ClipBridge — Real-Time Cross-Device Actionable Clipboard & Link-Dispatch Platform
 
-**Real-Time Cross-Device Actionable Clipboard & Link-Dispatch Platform**
+![Java](https://img.shields.io/badge/Java-21%20Virtual%20Threads-orange?style=flat-square&logo=openjdk)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.16-brightgreen?style=flat-square&logo=springboot)
+![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-3.9%20KRaft-231F20?style=flat-square&logo=apachekafka)
+![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20JSONB-4169E1?style=flat-square&logo=postgresql)
+![React](https://img.shields.io/badge/React%2019-TypeScript%20PWA-61DAFB?style=flat-square&logo=react)
+![Tests](https://img.shields.io/badge/Automated%20Tests-90%20Tests%20%7C%2037%20Classes-blue?style=flat-square)
 
-ClipBridge eliminates the friction of messaging yourself links, commands, code snippets, or screenshots across devices. Copy anything on your desktop (via a lightweight Java 21 SystemTray daemon) or share directly from your phone (via an installable React PWA with the Android Web Share Target API) to sync items in real time across registered devices, track link lifecycles (`UNOPENED` → `OPENED` → `APPLIED` → `ARCHIVED`), and surface 24-hour overdue link reminders.
+An event-driven, multi-user **Cross-Device Clipboard & Link-Dispatch Platform** engineered with **Java 21 (Virtual Threads)**, **Spring Boot 3.5.16**, **STOMP WebSockets**, **PostgreSQL 16 (`JSONB` + `tsvector` + Flyway)**, **Redis 7 (Presence, Pub/Sub & Offline Queues)**, **Apache Kafka 3.9 (KRaft)**, **React 19 + TypeScript PWA**, and a standalone **Java 21 OS SystemTray Daemon**.
 
-Engineered for **8 GB RAM laptops** (Windows 11 + Docker Desktop WSL2) with memory-capped containers and Apache Kafka in KRaft mode (no Zookeeper).
+Built to eliminate the clutter of messaging yourself job links, terminal commands, code snippets, and screenshots across phone and laptop—delivering **real-time multi-device sync**, **offline catch-up queues**, **local credential/OTP/card privacy guards**, **SSRF-safe Jsoup link enrichment**, **lifecycle tracking (`UNOPENED` → `OPENED` → `APPLIED` → `ARCHIVED`)**, and **24-hour forgotten-link reminders**, all tuned to run smoothly within **8 GB RAM** on Windows 11 + Docker Desktop (WSL2).
 
 ---
 
-## Architecture
+## Core Engineering Highlights
 
-```text
-[Android / React PWA :5173] ──(HTTPS REST / Share Target)──┐
-[Desktop Java 21 Tray Agent] ─(STOMP WS / REST / Guard)────┼──> [device-sync-service :8081]
-[Web Vault Dashboard :5173] ──(STOMP /ws-clip + REST)──────┘       │        │        │
-                                                                   │        │        └─(PNG <=2MB)─> [clip-vault-service :8082 /internal]
-                                                    (ACID Users &  │        │ (Pub/Sub, Presence,
-                                                     Devices)      ▼        │  Pairing & Offline Q)
-                                                            [PostgreSQL 16] ▼
-                                                              (:5433)    [Redis 7 :6379]
-                                                                            │
-                                                                  (Kafka: clip.events :9092)
-                                                                            ▼
-                                                              [clip-vault-service :8082]
-                                                               (Classifier, SSRF-Safe Jsoup,
-                                                                Hybrid Search & 24h Watchdog)
-                                                                            │
-                                                                            ▼
-                                                            [PostgreSQL 16 clipbridge_vault]
+| Challenge | Solution Implemented | Verified Guarantee |
+|---|---|---|
+| **Echo-loop & burst prevention** | Dual-layer SHA-256 deduplication: `ClipboardWatcher` tracks `lastLocalHash` & `lastRemoteHash` locally before uploading, while `device-sync-service` enforces Redis `SETNX dedup:{userId}:{sha256}` (`TTL 5s`) | Writing an incoming clip to the Windows clipboard never echoes back; rapid double-copies never flood Kafka or devices |
+| **Everyday credential & privacy guard** | `SensitiveContentFilter` inspects clipboard text locally in memory **before** any HTTP call—blocking 4–8 digit OTPs/PINs, Luhn-checked 13–19 digit payment cards, password-like tokens (`Bank@2026#`), private keys, JWTs, API tokens, and `.env` secrets—plus **"Pause Sync for 5 min"** in SystemTray | Sensitive credentials never leave the PC, with zero raw secret text logged and automatic sync resumption after 5 minutes |
+| **Offline delivery & multi-device fan-out** | STOMP `/ws-clip` tracks live `online:device:{deviceUuid}` heartbeats (`TTL 30s`); offline targets buffer payloads into bounded Redis Lists (`offline:queue:{deviceUuid}`, `LTRIM -100`, `TTL 7d`) drained automatically on `/user/queue/clips` subscribe | Missed mobile shares or desktop copies arrive in FIFO order the moment an offline laptop reconnects |
+| **Zero-trust auth & instant revocation** | Stateless **HS256 JWTs** (`USER` + long-lived `DEVICE` tokens paired via 6-digit Redis codes with IP rate limiting), strict `userId` isolation, and `revoked:device:{deviceUuid}` Redis cache checked in `O(1)` by both `:8081` and `:8082` | Revoking a lost phone or desktop blocks both REST and STOMP access immediately without database polling |
+| **SSRF-safe async URL enrichment** | Kafka `clip.events` persists `clip_items` idempotently (`clipUuid`), then triggers `@Async` Java 21 Virtual Thread scraping via Jsoup (`<= 5s`, `512 KB` cap, `followRedirects(false)` + 1-hop check) guarded by `SsrfValidator` DNS IP filtering, broadcasting `ENRICHED` updates via Redis Pub/Sub → `/user/queue/updates` | Blocks loopback, RFC 1918, link-local (`169.254.0.0/16`), and redirect SSRF without stalling clip delivery |
+| **Hybrid PostgreSQL search & 24h watchdog** | `PostgresClipQueryRepository` combines GIN `tsvector` ranking with wildcard-escaped `ILIKE` (`raw_content`, `metadata->>'title'`, `metadata->>'domain'`) plus `BYTEA` media storage (`<= 2 MB`), alongside hourly `@Scheduled` `ForgottenLinkWatchdog` single-fire `OVERDUE` alerts | Partial keywords (`"jav"` → `"Java Engineer"`) match instantly; stale `UNOPENED` links trigger overdue banners cleanly once |
+| **Mobile share & Service Worker auth** | Installable React 19 PWA (`clipbridge-web`) registers Android Web Share Target (`POST /share-target`), storing `deviceToken` in **IndexedDB** so `public/sw.js` can upload shared text/URLs/images even before opening the UI | One-tap **Share → ClipBridge** directly from LinkedIn, Chrome, or Photos without manual copy-paste |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    WEB["React 19 PWA (:5173)<br/>Vault UI • IndexedDB • SW /share-target"] -->|"JWT + REST /api/v1/clips/push & upload"| SYNC["device-sync-service (:8081)<br/>Auth • 6-Digit Pairing • STOMP • Offline Q"]
+    WEB <-->|"STOMP WS /ws-clip + Heartbeat"| SYNC
+    AGENT["Java 21 SystemTray Agent<br/>350ms Poll • Privacy Guard • Auto-Copy/Open"] <-->|"STOMP 1.2 + REST /push & /upload"| SYNC
+
+    SYNC -->|"Flyway V1 + JPA"| PG_DEV[("PostgreSQL 16 (:5433)<br/>clipbridge_devices")]
+    SYNC -->|"Presence • Pairing • Dedup • Pub/Sub • Offline Q"| REDIS[("Redis 7 (:6379)")]
+    SYNC -->|"Internal Secret /internal/clips/media (<=2MB PNG)"| VAULT["clip-vault-service (:8082)<br/>Kafka Consumer • Jsoup • Search • 24h Watchdog"]
+    SYNC -->|"ClipCreatedEvent (clip.events)"| KAFKA["Apache Kafka 3.9 KRaft (:9092)"]
+
+    KAFKA -->|"DefaultErrorHandler (2x 1s retry)"| VAULT
+    VAULT -->|"SSRF-Safe Jsoup (@Async Virtual Threads)"| WEB_EXT["External Websites (title, og:description, favicon)"]
+    VAULT -->|"JSONB + tsvector + BYTEA"| PG_VAULT[("PostgreSQL 16 (:5433)<br/>clipbridge_vault")]
+    VAULT -->|"ENRICHED / STATUS_UPDATED / OVERDUE"| REDIS
+    REDIS -->|"user:clips:{userId} -> /user/queue/updates"| SYNC
 ```
 
-### Services & Clients
+---
 
-| Component | Stack / Port | Responsibilities |
-| --- | --- | --- |
-| **`device-sync-service`** | Spring Boot `3.5.16`, Java 21 (Virtual Threads), `:8081` | Email/password JWT auth, 6-digit Redis pairing (`TTL 300s`), `registered_devices` management, Redis instant device revocation (`revoked:device:{uuid}`), STOMP WebSockets (`/ws-clip`), 5s SHA-256 deduplication, offline catch-up queues (`TTL 7d`), Redis Pub/Sub bridge (`user:clips:{userId}`), and Kafka producer (`clip.events`). |
-| **`clip-vault-service`** | Spring Boot `3.5.16`, Java 21 (Virtual Threads), `:8082` | Resilient Kafka consumer (`DefaultErrorHandler`), deterministic classification (`URL`, `COMMAND`, `CODE`, `IMAGE`, `TEXT`) + job-board auto-tagging, SSRF-safe `@Async` Jsoup OpenGraph scraping, PostgreSQL `JSONB` + `tsvector` + escaped `ILIKE` hybrid search, `BYTEA` media storage (`<= 2 MB`), and hourly 24-hour `UNOPENED` link watchdog. |
-| **`clipbridge-desktop-agent`** | Standalone Java 21, `HttpClient`, `WebSocket`, `SystemTray` | 350ms OS clipboard watcher (`stringFlavor` + `imageFlavor` PNG), SHA-256 echo-loop prevention (`lastLocalHash` / `lastRemoteHash`), **local `SensitiveContentFilter`** (OTPs, Luhn payment cards, passwords, private keys/JWTs/`.env` secrets), **"Pause Sync for 5 min"** tray timer, minimal STOMP 1.2 client, `Auto-Copy`, and `Auto-Open URLs`. |
-| **`clipbridge-web`** | React 19, TypeScript, Tailwind CSS v4, Vite 6 PWA, `:5173` | Persistent Vault Dashboard, filter tabs (`All`, `Unopened`, `Overdue >24h`, `Code & Cmd`, `Applied`, `Archived`), 300ms debounced search, `IndexedDB` auth shared with `public/sw.js` (`POST /share-target`), device pairing modal, and live STOMP synchronization. |
+## Microservices & Clients Breakdown
+
+| Component | Port / Runtime | Data Store / Infra | Key Responsibilities |
+|---|---|---|---|
+| **`device-sync-service`** | `:8081` (Spring Boot `3.5.16`) | PostgreSQL (`clipbridge_devices`), Redis 7, Kafka | Email/password JWT auth (`AuthService`), IP-rate-limited 6-digit pairing (`DevicePairingService`), STOMP `/ws-clip` gateway (`StompAuthChannelInterceptor`, `WebSocketSessionRegistry`), `OfflineQueueService`, `RedisClipUpdateSubscriber`, and `ClipIngestService` (`<= 100 KB` text, `<= 2 MB` image + magic bytes). |
+| **`clip-vault-service`** | `:8082` (Spring Boot `3.5.16`) | PostgreSQL (`clipbridge_vault`), Redis 7, Kafka | Resilient Kafka ingestion (`ClipEventsKafkaConsumer`, `ClipPersistenceService`), deterministic classifier (`ClipClassifier`), `SsrfValidator` + `@Async` `UrlEnrichmentService`, hybrid `PostgresClipQueryRepository` (`tsvector` + escaped `ILIKE`), `ClipVaultController`, `ClipMediaController`, and `ForgottenLinkWatchdog`. |
+| **`clipbridge-desktop-agent`** | Standalone Java 21 Fat JAR (`-Xmx64m`) | `SystemTray`, `SystemClipboard`, JDK 21 `HttpClient` & `WebSocket` | 350ms `ClipboardWatcher` with SHA-256 anti-loop, `SensitiveContentFilter` (OTPs, Luhn cards, passwords, dev secrets), `CredentialsStore` (`~/.clipbridge/credentials.json`), minimal `StompFrameCodec` + `StompWebSocketClient`, `BrowserOpener`, and `TrayController` (`Pause 5m`, `Auto-Copy`, `Auto-Open`). |
+| **`clipbridge-web`** | `:5173` (React 19 + TS + Tailwind v4 PWA) | IndexedDB (`idbAuth.ts`), Service Worker (`public/sw.js`) | `AuthScreen`, `DevicesModal` (6-digit pairing & live presence/preferences), `QuickSendBar`, `VaultFilters` (tabs, overdue alert, 300ms debounced search), `LiveClipFeed` (URL previews, authenticated screenshots, lifecycle actions), and `stompClient.ts`. |
 
 ---
 
-## Key Security & Reliability Safeguards
+## Testing & Quality
 
-* **Multi-Tenant Isolation:** Every clip, image download, lifecycle mutation, and STOMP `/user/queue/*` subscription is strictly scoped by the authenticated JWT `userId`.
-* **Instant Device Revocation:** Revoking a device writes `revoked:device:{deviceUuid}` in Redis; both `:8081` and `:8082` JWT filters check it in `O(1)` time before authorizing requests.
-* **Local Privacy Guard (`clipbridge-desktop-agent`):** Blocks plain 4–8 digit OTPs/PINs, Luhn-valid payment card numbers, password-shaped single-line tokens, private keys, JWTs, API tokens, and `.env` secret lines locally in memory before any network call, paired with a **"Pause Sync for 5 min"** tray control.
-* **SSRF Protection (`clip-vault-service`):** Validates `http`/`https` schemes and checks resolved DNS IPs via `SsrfValidator` (including 1-hop 3xx redirects) to block loopback, private RFC 1918, link-local (`169.254.0.0/16`), and multicast ranges prior to Jsoup requests.
+The repository includes **37 test classes (90 `@Test` methods)** across the backend microservices and standalone Java desktop agent, plus strict TypeScript compilation & Vite production bundling checks on the frontend (`H2 MODE=PostgreSQL`, Mockito, MockMvc, embedded `HttpServer`, fake `ClipboardGateway`, and `mvn package` shaded JAR verification).
 
----
+<details>
+<summary><strong>Run Tests & Build Checks per Module (90 Automated Java Tests + Frontend Build)</strong></summary>
 
-## Setup & Running Locally (Windows 8 GB RAM)
+```bash
+# Device Sync Service (38 tests across 15 classes — Auth, Pairing, STOMP, Offline Q, Ingest)
+mvn -f device-sync-service/pom.xml test
 
-### 1. Cap Docker Desktop WSL2 Memory (Recommended)
-Create or update `%UserProfile%\.wslconfig` and run `wsl --shutdown` in PowerShell before starting Docker Desktop:
+# Clip Vault Service (34 tests across 13 classes — Kafka, Classifier, SSRF, Jsoup, Vault Search, Watchdog)
+mvn -f clip-vault-service/pom.xml test
 
-```ini
-[wsl2]
-memory=2560MB
-swap=2GB
-processors=2
+# Desktop Java 21 Tray Agent (18 tests across 9 classes — Hashing, Filter, Watcher, STOMP Codec, HTTP Client)
+mvn -f clipbridge-desktop-agent/pom.xml test
+
+# Package Desktop Agent Executable Fat JAR
+mvn -f clipbridge-desktop-agent/pom.xml clean package
+
+# Web PWA Typecheck & Production Build
+npm --prefix clipbridge-web run build
 ```
 
-### 2. Configure Environment & Start Infrastructure
-Docker Compose exposes PostgreSQL on port `5433` (to avoid conflicting with local WSL Postgres on `5432`), Redis on `6379`, and Kafka KRaft on `9092`:
+</details>
+
+---
+
+## Local Setup & Quick Start (8 GB RAM Friendly)
+
+### 1. Prerequisites
+* **Java 21+** (JDK 21 / JDK 25 compiling `--release 21`) & **Maven 3.9+**
+* **Node.js 20+**
+* **Docker Desktop (WSL2 on Windows)** running **PostgreSQL 16 (`256M`)**, **Redis 7 (`128M`)**, and **Apache Kafka 3.9 KRaft (`512M`)** (~896 MB total limit)
+
+*(Optional Windows 8 GB RAM tip)* Cap Docker Desktop's WSL2 VM in `%UserProfile%\.wslconfig` (`memory=2560MB`, `swap=2GB`, `processors=2`) and run `wsl --shutdown` before starting Docker Desktop.
+
+### 2. Configure Root `.env` & Start Infrastructure
+Docker Compose maps PostgreSQL to **`127.0.0.1:5433`** (avoiding conflicts with any local WSL PostgreSQL on `5432`) and auto-initializes both `clipbridge_devices` and `clipbridge_vault` via `postgres-init/01-init-databases.sql`:
 
 ```bash
 cp .env.example .env
@@ -71,42 +107,42 @@ docker compose up -d
 docker compose ps
 ```
 
-Total container limits stay under **~896 MB** (`Postgres 256M`, `Redis 128M`, `Kafka KRaft 512M`).
+All Spring Boot services load variables from the root `.env` via `spring.config.import`.
 
-### 3. Run Backend Services & Web Frontend (Git Bash / PowerShell)
+### 3. Run Microservices & Web PWA (`-Xmx256m` JVM Caps)
 
 ```bash
-# Terminal 1 — Device Sync Service (:8081)
+# 1. Device Sync Service (:8081)
 cd device-sync-service && mvn spring-boot:run -Dspring-boot.run.jvmArguments="-Xmx256m"
 
-# Terminal 2 — Clip Vault Service (:8082)
+# 2. Clip Vault Service (:8082)
 cd clip-vault-service && mvn spring-boot:run -Dspring-boot.run.jvmArguments="-Xmx256m"
 
-# Terminal 3 — React PWA (:5173)
+# 3. React PWA Dashboard (:5173)
 cd clipbridge-web && npm install && npm run dev
 ```
 
-* **Web App:** `http://localhost:5173`
+* **ClipBridge Web UI:** `http://localhost:5173`
 * **Swagger UI (`device-sync-service`):** `http://localhost:8081/swagger-ui/index.html`
 * **Swagger UI (`clip-vault-service`):** `http://localhost:8082/swagger-ui/index.html`
 
-### 4. Build & Run the Desktop SystemTray Agent
+### 4. Run the Desktop Java 21 SystemTray Agent
 
 ```bash
 # Build executable shaded JAR
 mvn -f clipbridge-desktop-agent/pom.xml clean package
 
-# First-time run with a 6-digit pairing code generated from ClipBridge Web:
+# First-time run with a 6-digit pairing code generated in ClipBridge Web -> Devices & Pairing
 java -Xmx64m -jar clipbridge-desktop-agent/target/clipbridge-desktop-agent-0.1.0-SNAPSHOT.jar --pair=123456
 
-# Subsequent runs reuse saved ~/.clipbridge/credentials.json automatically:
+# Subsequent runs automatically reuse ~/.clipbridge/credentials.json
 java -Xmx64m -jar clipbridge-desktop-agent/target/clipbridge-desktop-agent-0.1.0-SNAPSHOT.jar
 ```
 
-Optional CLI flags: `--server=http://localhost:8081`, `--web-url=http://localhost:5173`, `--device-name="Work Laptop"`, `--headless`.
+Supported CLI flags: `--server=http://localhost:8081`, `--web-url=http://localhost:5173`, `--device-name="Work Laptop"`, `--credentials=/path/to/creds.json`, `--headless`.
 
-### 5. Android PWA HTTPS Testing (Web Share Target)
-Android Chrome requires `https://` to install a PWA and register `share_target`. Expose Vite (`:5173`) over HTTPS with Cloudflare Tunnel (or ngrok):
+### 5. Android PWA Share Target (HTTPS Tunnel)
+Android Chrome requires `https://` to install PWAs and register `share_target`. Expose Vite (`:5173`) over HTTPS using Cloudflare Tunnel (or ngrok):
 
 ```bash
 cloudflared tunnel --url http://localhost:5173
@@ -114,49 +150,62 @@ cloudflared tunnel --url http://localhost:5173
 
 ---
 
-## Core API Surface
+## API Reference
+
+<details>
+<summary><strong>View All REST & WebSocket Endpoints by Service</strong></summary>
 
 ### `device-sync-service` (`:8081`)
-* `POST /api/v1/auth/register` & `POST /api/v1/auth/login` — User registration/login returning JWT.
-* `GET /api/v1/auth/me` — Authenticated user profile.
-* `POST /api/v1/devices/pairing-code` — Generate 6-digit pairing code (`TTL 300s`).
-* `POST /api/v1/devices/pair` — Pair `DESKTOP_AGENT` / `WEB_PWA` and issue long-lived device JWT.
-* `POST /api/v1/devices/register-current` — Auto-register the active browser session on login.
-* `GET /api/v1/devices` — List devices merged with live Redis presence.
-* `PATCH /api/v1/devices/{deviceUuid}/preferences` — Update `autoCopyEnabled` and `autoOpenUrls`.
-* `DELETE /api/v1/devices/{deviceUuid}` — Revoke device in Postgres and Redis cache.
-* `POST /api/v1/clips/push` & `POST /api/v1/clips/upload` — Push text/URL/code (`<= 100 KB`) or screenshot (`<= 2 MB`).
-* `WS /ws-clip` — STOMP WebSocket (`/user/queue/clips`, `/user/queue/updates`, `/app/device.heartbeat`).
+
+#### Auth & Health
+| Method | Path | Access | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/register` | Public | Register user account (`email`, `password`, `fullName`) and return HS256 JWT |
+| `POST` | `/api/v1/auth/login` | Public | Authenticate existing user and return HS256 JWT |
+| `GET` | `/api/v1/auth/me` | `USER` / `DEVICE` | Retrieve authenticated user summary |
+| `GET` | `/actuator/health` | Public | Service health status |
+
+#### Device Pairing & Preferences
+| Method | Path | Access | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/devices/pairing-code` | Authenticated | Generate 6-digit pairing code in Redis (`TTL 300s`) |
+| `POST` | `/api/v1/devices/pair` | Public (IP Rate-Limited) | Exchange 6-digit code for long-lived `DEVICE` JWT (`DESKTOP_AGENT` / `WEB_PWA`) |
+| `POST` | `/api/v1/devices/register-current` | Authenticated | Register/refresh the active web browser session |
+| `GET` | `/api/v1/devices` | Authenticated | List user's devices enriched with Redis online presence |
+| `PATCH` | `/api/v1/devices/{deviceUuid}/preferences` | Authenticated | Toggle `autoCopyEnabled` and `autoOpenUrls` |
+| `DELETE` | `/api/v1/devices/{deviceUuid}` | Authenticated | Delete device and write `revoked:device:{deviceUuid}` in Redis |
+
+#### Real-Time Clip Ingestion & STOMP Gateway
+| Method | Path | Access | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/clips/push` | Authenticated | Push text/URL/code/command clip (`<= 100 KB`), Redis dedup, STOMP/offline dispatch, Kafka emit |
+| `POST` | `/api/v1/clips/upload` | Authenticated | Upload screenshot (`<= 2 MB` PNG/JPEG/WebP), forward to `:8082` `/internal`, broadcast & emit Kafka |
+| `WS` | `/ws-clip` | Authenticated (`CONNECT` Bearer JWT) | Subscribe to `/user/queue/clips` & `/user/queue/updates`; send `/app/device.heartbeat` |
 
 ### `clip-vault-service` (`:8082`)
-* `GET /api/v1/clips?status=&type=&isOverdue=&isPinned=&q=&page=0&size=20` — Paginated hybrid search.
-* `GET /api/v1/clips/{clipUuid}/image` — Authenticated screenshot download.
-* `PATCH /api/v1/clips/{clipUuid}/status` — Transition `UNOPENED` / `OPENED` / `APPLIED` / `ARCHIVED`.
-* `PATCH /api/v1/clips/{clipUuid}/pin` — Pin or unpin clip.
-* `DELETE /api/v1/clips/{clipUuid}` — Delete clip and cascaded attachment.
 
----
+| Method | Path | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/clips` | Authenticated | Paginated hybrid search (`status`, `type`, `isOverdue`, `isPinned`, `q`, `page`, `size <= 50`) |
+| `GET` | `/api/v1/clips/{clipUuid}/image` | Authenticated (Owner) | Stream user-owned screenshot attachment (`BYTEA`) |
+| `PATCH` | `/api/v1/clips/{clipUuid}/status` | Authenticated (Owner) | Transition status (`UNOPENED`, `OPENED`, `APPLIED`, `ARCHIVED`) and broadcast `STATUS_UPDATED` |
+| `PATCH` | `/api/v1/clips/{clipUuid}/pin` | Authenticated (Owner) | Pin/unpin clip and broadcast `PIN_UPDATED` |
+| `DELETE` | `/api/v1/clips/{clipUuid}` | Authenticated (Owner) | Delete clip + cascaded attachment and broadcast `DELETED` |
+| `POST` | `/internal/clips/media` | `X-Internal-Secret` | Internal service-to-service binary screenshot storage from `:8081` |
 
-## Verification & Tests
-
-```bash
-mvn -f device-sync-service/pom.xml test
-mvn -f clip-vault-service/pom.xml test
-mvn -f clipbridge-desktop-agent/pom.xml test
-npm --prefix clipbridge-web run build
-```
+</details>
 
 ---
 
 ## Repository Structure
 
 ```text
-clipbridge/
-├── .specs/                    # Feature requirements, design, and task specs (SDD)
-├── docker-compose.yml         # Memory-capped PostgreSQL 16, Redis 7, Kafka 3.9 (KRaft)
-├── postgres-init/             # Creates clipbridge_devices and clipbridge_vault databases
-├── device-sync-service/       # Spring Boot :8081 (Auth, Pairing, STOMP, Redis, Kafka producer)
-├── clip-vault-service/        # Spring Boot :8082 (Kafka consumer, Jsoup, Search, 24h Watchdog)
-├── clipbridge-desktop-agent/  # Standalone Java 21 SystemTray daemon + Privacy Guard
-└── clipbridge-web/            # React 19 + TypeScript + Tailwind v4 PWA
+ClipBridge/
+├── .specs/                    # SDD specifications (requirements, design, tasks per feature)
+├── docker-compose.yml         # Memory-capped PostgreSQL 16, Redis 7, Apache Kafka 3.9 (KRaft)
+├── postgres-init/             # Initializes clipbridge_devices and clipbridge_vault databases
+├── device-sync-service/       # Spring Boot :8081 (Auth, Pairing, STOMP WS, Redis Pub/Sub & Offline Q)
+├── clip-vault-service/        # Spring Boot :8082 (Kafka consumer, Classifier, SSRF Jsoup, Search, Watchdog)
+├── clipbridge-desktop-agent/  # Standalone Java 21 SystemTray daemon (350ms Watcher, Privacy Guard, STOMP)
+└── clipbridge-web/            # React 19 + TypeScript + Tailwind v4 PWA (Web Share Target + Vault UI)
 ```
