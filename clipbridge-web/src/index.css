@@ -1,1 +1,130 @@
 @import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --cb-bg: #f6f7f9;
+  --cb-surface: #ffffff;
+  --cb-surface-subtle: #f1f3f6;
+  --cb-header-bg: rgba(255, 255, 255, 0.86);
+  --cb-border: #e4e7ec;
+  --cb-border-strong: #d0d5dd;
+  --cb-text: #111827;
+  --cb-text-muted: #4b5563;
+  --cb-text-faint: #6b7280;
+  --cb-accent: #4f46e5;
+  --cb-accent-hover: #4338ca;
+  --cb-accent-fg: #ffffff;
+  --cb-accent-soft: #eef2ff;
+  --cb-accent-text: #4338ca;
+  --cb-danger: #e11d48;
+  --cb-danger-soft: #fff1f2;
+  --cb-danger-border: #fecdd3;
+  --cb-danger-text: #be123c;
+  --cb-warning-soft: #fffbeb;
+  --cb-warning-border: #fde68a;
+  --cb-warning-text: #b45309;
+  --cb-success-soft: #ecfdf5;
+  --cb-success-border: #a7f3d0;
+  --cb-success-text: #047857;
+  --cb-shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --cb-shadow-md: 0 10px 30px -10px rgba(16, 24, 40, 0.12), 0 2px 8px rgba(16, 24, 40, 0.04);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --cb-bg: #121316;
+  --cb-surface: #1a1c20;
+  --cb-surface-subtle: #22252b;
+  --cb-header-bg: rgba(26, 28, 32, 0.88);
+  --cb-border: #2b2f37;
+  --cb-border-strong: #3b404b;
+  --cb-text: #f3f4f6;
+  --cb-text-muted: #9ca3af;
+  --cb-text-faint: #6b7280;
+  --cb-accent: #6366f1;
+  --cb-accent-hover: #818cf8;
+  --cb-accent-fg: #ffffff;
+  --cb-accent-soft: rgba(99, 102, 241, 0.16);
+  --cb-accent-text: #a5b4fc;
+  --cb-danger: #f43f5e;
+  --cb-danger-soft: rgba(244, 63, 94, 0.14);
+  --cb-danger-border: rgba(244, 63, 94, 0.35);
+  --cb-danger-text: #fda4af;
+  --cb-warning-soft: rgba(245, 158, 11, 0.14);
+  --cb-warning-border: rgba(245, 158, 11, 0.32);
+  --cb-warning-text: #fcd34d;
+  --cb-success-soft: rgba(16, 185, 129, 0.14);
+  --cb-success-border: rgba(16, 185, 129, 0.3);
+  --cb-success-text: #6ee7b7;
+  --cb-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --cb-shadow-md: 0 18px 40px -12px rgba(0, 0, 0, 0.55);
+}
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--cb-bg);
+    color: var(--cb-text);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+}
+
+.cb-card {
+  background-color: var(--cb-surface);
+  border: 1px solid var(--cb-border);
+  box-shadow: var(--cb-shadow-xs);
+}
+
+.cb-card-elevated {
+  background-color: var(--cb-surface);
+  border: 1px solid var(--cb-border);
+  box-shadow: var(--cb-shadow-md);
+}
+
+.cb-input {
+  background-color: var(--cb-surface);
+  border: 1px solid var(--cb-border-strong);
+  color: var(--cb-text);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.cb-input::placeholder {
+  color: var(--cb-text-faint);
+}
+
+.cb-input:focus {
+  outline: none;
+  border-color: var(--cb-accent);
+  box-shadow: 0 0 0 3px var(--cb-accent-soft);
+}
+
+.cb-btn-primary {
+  background-color: var(--cb-accent);
+  color: var(--cb-accent-fg);
+  transition: background-color 150ms ease, opacity 150ms ease, transform 100ms ease;
+}
+
+.cb-btn-primary:hover:not(:disabled) {
+  background-color: var(--cb-accent-hover);
+}
+
+.cb-btn-primary:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.cb-btn-secondary {
+  background-color: var(--cb-surface);
+  border: 1px solid var(--cb-border-strong);
+  color: var(--cb-text);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.cb-btn-secondary:hover:not(:disabled) {
+  background-color: var(--cb-surface-subtle);
+}
