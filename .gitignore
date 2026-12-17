@@ -8,6 +8,7 @@ target/
 *.jar
 !**/src/**/wrapper/*.jar
 hs_err_pid*
+dependency-reduced-pom.xml
 
 # Node / Vite / React
 node_modules/

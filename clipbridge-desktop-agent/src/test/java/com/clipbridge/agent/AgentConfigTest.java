@@ -18,4 +18,21 @@ class AgentConfigTest {
         assertEquals(2_097_152, config.maxImageBytes());
         assertTrue(config.credentialsPath().toString().endsWith("credentials.json"));
     }
+
+    @Test
+    void parsesCliOverrideFlagsCleanly() {
+        AgentConfig config = AgentConfig.fromArgs(new String[]{
+                "--server=https://sync.example.com/",
+                "--web-url=https://app.example.com/",
+                "--pair=123456",
+                "--device-name=Work Laptop",
+                "--headless"
+        });
+
+        assertEquals("https://sync.example.com", config.serverUrl());
+        assertEquals("https://app.example.com", config.webUrl());
+        assertEquals("123456", config.pairingCode());
+        assertEquals("Work Laptop", config.deviceName());
+        assertTrue(config.headless());
+    }
 }
