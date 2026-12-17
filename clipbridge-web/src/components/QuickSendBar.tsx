@@ -1,4 +1,12 @@
-import { useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
+import {
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
+import { ClipboardPaste, ImagePlus, Laptop, Send } from 'lucide-react';
 import { ApiError, clipApi } from '../lib/apiClient';
 import type { AuthSession, DeviceResponse } from '../types/auth';
 import type { ClipContentType, LiveClipItem } from '../types/clip';
@@ -15,6 +23,7 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
   const [content, setContent] = useState('');
   const [targetDeviceUuid, setTargetDeviceUuid] = useState('');
   const [sending, setSending] = useState(false);
+  const [draggingOver, setDraggingOver] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -72,7 +81,7 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
             createdAt: new Date().toISOString(),
           });
         }
-        notify('ok', 'Clip pushed to paired devices.');
+        notify('ok', 'Clip dispatched to your paired devices.');
       }
     } catch (err) {
       notify('err', err instanceof ApiError ? err.message : 'Failed to push clip');
@@ -82,6 +91,10 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
   }
 
   async function submitImage(file: File) {
+    if (!file.type.startsWith('image/')) {
+      notify('err', 'Only PNG, JPEG, or WebP screenshots are supported.');
+      return;
+    }
     if (file.size > MAX_IMAGE_BYTES) {
       notify('err', 'Screenshot exceeds 2 MB limit.');
       return;
@@ -113,7 +126,7 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
             createdAt: new Date().toISOString(),
           });
         }
-        notify('ok', 'Screenshot synced.');
+        notify('ok', 'Screenshot synced to paired devices.');
       }
     } catch (err) {
       notify('err', err instanceof ApiError ? err.message : 'Failed to upload screenshot');
@@ -125,6 +138,13 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     void submitText(content);
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && content.trim() && !sending) {
+      e.preventDefault();
+      void submitText(content);
+    }
   }
 
   function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
@@ -139,6 +159,22 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
           return;
         }
       }
+    }
+  }
+
+  function handleDragOver(e: DragEvent<HTMLElement>) {
+    if (e.dataTransfer?.types.includes('Files')) {
+      e.preventDefault();
+      setDraggingOver(true);
+    }
+  }
+
+  function handleDrop(e: DragEvent<HTMLElement>) {
+    e.preventDefault();
+    setDraggingOver(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      void submitImage(file);
     }
   }
 
@@ -160,44 +196,63 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
   }
 
   return (
-    <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
+    <section
+      onDragOver={handleDragOver}
+      onDragLeave={() => setDraggingOver(false)}
+      onDrop={handleDrop}
+      className={`cb-card rounded-2xl p-4 sm:p-5 transition ${
+        draggingOver ? '!border-[var(--cb-accent)] ring-4 ring-[var(--cb-accent-soft)]' : ''
+      }`}
+    >
       <form onSubmit={handleSubmit} className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-white">Quick Send</h2>
+          <div>
+            <h2 className="text-sm font-semibold">Quick Dispatch</h2>
+            <p className="text-[11px] text-[var(--cb-text-faint)]">
+              Send a link, command, snippet, or drop/paste a screenshot
+            </p>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             {otherDevices.length > 0 && (
-              <select
-                value={targetDeviceUuid}
-                onChange={(e) => setTargetDeviceUuid(e.target.value)}
-                aria-label="Target Device"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-400 focus:outline-none"
-              >
-                <option value="">All paired devices</option>
-                {otherDevices.map((d) => (
-                  <option key={d.deviceUuid} value={d.deviceUuid}>
-                    {d.deviceName} ({d.online ? 'Online' : 'Offline'})
-                  </option>
-                ))}
-              </select>
+              <div className="relative inline-flex items-center">
+                <Laptop className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--cb-text-faint)]" />
+                <select
+                  value={targetDeviceUuid}
+                  onChange={(e) => setTargetDeviceUuid(e.target.value)}
+                  aria-label="Target Device"
+                  className="cb-input rounded-lg py-1.5 pl-8 pr-2.5 text-xs font-medium cursor-pointer"
+                >
+                  <option value="">All devices</option>
+                  {otherDevices.map((d) => (
+                    <option key={d.deviceUuid} value={d.deviceUuid}>
+                      {d.deviceName} ({d.online ? 'Online' : 'Offline'})
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
 
             <button
               type="button"
               disabled={sending}
               onClick={() => void handleReadClipboard()}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              className="cb-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
             >
-              Read Clipboard
+              <ClipboardPaste className="h-3.5 w-3.5 text-[var(--cb-text-muted)]" />
+              <span>Paste &amp; Send</span>
             </button>
 
             <button
               type="button"
               disabled={sending}
               onClick={() => fileInputRef.current?.click()}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              className="cb-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
             >
-              Image (≤ 2 MB)
+              <ImagePlus className="h-3.5 w-3.5 text-[var(--cb-text-muted)]" />
+              <span>Screenshot</span>
             </button>
+
             <input
               ref={fileInputRef}
               type="file"
@@ -218,27 +273,45 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
           rows={3}
           value={content}
           onChange={(e) => setContent(e.target.value)}
+          onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder="Paste a job URL, terminal command, code snippet, or Ctrl+V a screenshot..."
-          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+          className="cb-input w-full resize-y rounded-xl px-3.5 py-2.5 text-sm leading-relaxed"
         />
 
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs">
-            {feedback ? (
-              <span className={feedback.kind === 'err' ? 'text-rose-400' : 'text-emerald-400'}>
+            {draggingOver ? (
+              <span className="font-medium text-[var(--cb-accent-text)]">
+                Drop screenshot to upload...
+              </span>
+            ) : feedback ? (
+              <span
+                className={
+                  feedback.kind === 'err'
+                    ? 'font-medium text-[var(--cb-danger-text)]'
+                    : 'font-medium text-[var(--cb-success-text)]'
+                }
+              >
                 {feedback.text}
               </span>
             ) : (
-              <span className="text-slate-500">Max 100 KB text &bull; 2 MB PNG/JPEG/WebP</span>
+              <span className="text-[var(--cb-text-faint)]">
+                Up to 100 KB text &bull; 2 MB PNG/JPEG/WebP
+              </span>
             )}
           </div>
+
           <button
             type="submit"
             disabled={sending || !content.trim()}
-            className="rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50 cursor-pointer"
+            className="cb-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-45 cursor-pointer"
           >
-            {sending ? 'Sending...' : 'Push Clip'}
+            <Send className="h-3.5 w-3.5" />
+            <span>{sending ? 'Sending...' : 'Push Clip'}</span>
+            <kbd className="hidden rounded bg-white/20 px-1.5 py-0.5 font-mono text-[10px] font-medium sm:inline">
+              Ctrl+↵
+            </kbd>
           </button>
         </div>
       </form>

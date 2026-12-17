@@ -1,6 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import {
+  CheckCircle2,
+  KeyRound,
+  Laptop,
+  Moon,
+  ShieldCheck,
+  Smartphone,
+  Sun,
+} from 'lucide-react';
 import { ApiError, authApi, detectBrowserDeviceName, deviceApi } from '../lib/apiClient';
 import { getOrCreateDeviceUuid, saveAuthSession } from '../lib/idbAuth';
+import { getInitialTheme, toggleTheme, type ThemeMode } from '../lib/theme';
 import type { AuthSession } from '../types/auth';
 
 type AuthMode = 'login' | 'register' | 'pair';
@@ -11,6 +21,7 @@ interface AuthScreenProps {
 
 export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [mode, setMode] = useState<AuthMode>('login');
+  const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -100,157 +111,266 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-slate-950 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-6 sm:p-8 shadow-2xl">
-        <div className="flex items-center gap-3">
-          <img src="/icon.svg" alt="ClipBridge" className="h-10 w-10 rounded-xl" />
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-white">ClipBridge</h1>
-            <p className="text-xs text-slate-400">Cross-device actionable clipboard</p>
-          </div>
-        </div>
+    <main className="min-h-screen flex flex-col justify-center px-4 py-10 sm:px-6">
+      <div className="fixed right-4 top-4">
+        <button
+          type="button"
+          onClick={() => setTheme((prev) => toggleTheme(prev))}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          className="cb-btn-secondary inline-flex h-9 w-9 items-center justify-center rounded-xl cursor-pointer"
+        >
+          {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </button>
+      </div>
 
-        <div className="mt-6 grid grid-cols-3 rounded-xl bg-slate-950 p-1 text-xs font-medium">
-          {(
-            [
-              ['login', 'Sign In'],
-              ['register', 'Register'],
-              ['pair', 'Pair Code'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => switchMode(key)}
-              className={`rounded-lg py-2 transition cursor-pointer ${
-                mode === key
-                  ? 'bg-sky-500 text-slate-950 font-semibold shadow'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+      <div className="mx-auto grid w-full max-w-5xl items-center gap-10 lg:grid-cols-12">
+        <section className="hidden space-y-6 lg:col-span-6 lg:block">
+          <div className="inline-flex items-center gap-3">
+            <img src="/icon.svg" alt="ClipBridge" className="h-10 w-10 rounded-xl shadow-xs" />
+            <div>
+              <span className="text-lg font-bold tracking-tight">ClipBridge</span>
+              <span className="ml-2 rounded-full bg-[var(--cb-accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--cb-accent-text)]">
+                Workspace
+              </span>
+            </div>
+          </div>
+
+          <h1 className="text-3xl font-bold leading-tight tracking-tight">
+            Move links, commands, and screenshots across every screen—instantly.
+          </h1>
+
+          <p className="max-w-md text-sm leading-relaxed text-[var(--cb-text-muted)]">
+            Skip messaging yourself in chat apps. Sync desktop copies automatically, share from
+            mobile with one tap, and track job links until you apply.
+          </p>
+
+          <ul className="space-y-3.5 pt-2 text-sm text-[var(--cb-text-muted)]">
+            <li className="flex items-start gap-3">
+              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--cb-accent-soft)] text-[var(--cb-accent-text)]">
+                <Laptop className="h-4 w-4" />
+              </span>
+              <div>
+                <p className="font-semibold text-[var(--cb-text)]">Desktop Tray + Privacy Guard</p>
+                <p className="text-xs">
+                  Auto-syncs code, URLs, and screenshots while blocking OTPs, cards, and passwords locally.
+                </p>
+              </div>
+            </li>
+            <li className="flex items-start gap-3">
+              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--cb-accent-soft)] text-[var(--cb-accent-text)]">
+                <Smartphone className="h-4 w-4" />
+              </span>
+              <div>
+                <p className="font-semibold text-[var(--cb-text)]">One-Tap Mobile Share Target</p>
+                <p className="text-xs">
+                  Share links straight from LinkedIn or Chrome on Android—with 7-day offline queue catch-up.
+                </p>
+              </div>
+            </li>
+            <li className="flex items-start gap-3">
+              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--cb-accent-soft)] text-[var(--cb-accent-text)]">
+                <CheckCircle2 className="h-4 w-4" />
+              </span>
+              <div>
+                <p className="font-semibold text-[var(--cb-text)]">Actionable 24-Hour Vault</p>
+                <p className="text-xs">
+                  Automatic link previews, full-text search, status lifecycle, and overdue link alerts.
+                </p>
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <section className="mx-auto w-full max-w-md lg:col-span-6">
+          <div className="cb-card-elevated rounded-2xl p-6 sm:p-8">
+            <div className="flex items-center gap-3 lg:hidden">
+              <img src="/icon.svg" alt="ClipBridge" className="h-9 w-9 rounded-xl" />
+              <div>
+                <h1 className="text-lg font-bold tracking-tight">ClipBridge</h1>
+                <p className="text-xs text-[var(--cb-text-muted)]">
+                  Cross-device actionable clipboard
+                </p>
+              </div>
+            </div>
+
+            <div className="hidden lg:block">
+              <h2 className="text-xl font-bold tracking-tight">
+                {mode === 'register'
+                  ? 'Create your workspace'
+                  : mode === 'pair'
+                    ? 'Pair this browser'
+                    : 'Welcome back'}
+              </h2>
+              <p className="mt-1 text-xs text-[var(--cb-text-muted)]">
+                {mode === 'pair'
+                  ? 'Enter the 6-digit code shown on your already signed-in device.'
+                  : 'Sign in to access your synced clips and paired devices.'}
+              </p>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Authentication mode"
+              className="mt-5 grid grid-cols-3 gap-1 rounded-xl bg-[var(--cb-surface-subtle)] p-1 text-xs font-medium"
             >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {error && (
-          <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-200">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          {mode === 'register' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-300" htmlFor="fullName">
-                Full Name
-              </label>
-              <input
-                id="fullName"
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Chetan Malviya"
-                className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
-              />
-              {fieldErrors.fullName && (
-                <p className="mt-1 text-xs text-rose-400">{fieldErrors.fullName}</p>
-              )}
+              {(
+                [
+                  ['login', 'Sign In'],
+                  ['register', 'Register'],
+                  ['pair', 'Pair Code'],
+                ] as const
+              ).map(([key, label]) => {
+                const selected = mode === key;
+                return (
+                  <button
+                    key={key}
+                    role="tab"
+                    aria-selected={selected}
+                    type="button"
+                    onClick={() => switchMode(key)}
+                    className={`rounded-lg py-2 transition cursor-pointer ${
+                      selected
+                        ? 'bg-[var(--cb-surface)] text-[var(--cb-text)] font-semibold shadow-xs'
+                        : 'text-[var(--cb-text-muted)] hover:text-[var(--cb-text)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
-          )}
 
-          {mode !== 'pair' ? (
-            <>
+            {error && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-[var(--cb-danger-border)] bg-[var(--cb-danger-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--cb-danger-text)]"
+              >
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+              {mode === 'register' && (
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--cb-text)]" htmlFor="fullName">
+                    Full Name
+                  </label>
+                  <input
+                    id="fullName"
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Chetan Malviya"
+                    className="cb-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
+                  />
+                  {fieldErrors.fullName && (
+                    <p className="mt-1 text-xs text-[var(--cb-danger-text)]">{fieldErrors.fullName}</p>
+                  )}
+                </div>
+              )}
+
+              {mode !== 'pair' ? (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--cb-text)]" htmlFor="email">
+                      Email address
+                    </label>
+                    <input
+                      id="email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="cb-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
+                    />
+                    {fieldErrors.email && (
+                      <p className="mt-1 text-xs text-[var(--cb-danger-text)]">{fieldErrors.email}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[var(--cb-text)]" htmlFor="password">
+                      Password
+                    </label>
+                    <input
+                      id="password"
+                      type="password"
+                      required
+                      minLength={mode === 'register' ? 8 : 1}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
+                      className="cb-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
+                    />
+                    {fieldErrors.password && (
+                      <p className="mt-1 text-xs text-[var(--cb-danger-text)]">{fieldErrors.password}</p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--cb-text)]" htmlFor="pairingCode">
+                    6-Digit Pairing Code
+                  </label>
+                  <div className="relative mt-1.5">
+                    <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cb-text-faint)]" />
+                    <input
+                      id="pairingCode"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="\d{6}"
+                      maxLength={6}
+                      required
+                      value={pairingCode}
+                      onChange={(e) => setPairingCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="482915"
+                      className="cb-input w-full rounded-xl py-3 pl-10 pr-4 text-center font-mono text-2xl font-semibold tracking-[0.35em] text-[var(--cb-accent-text)]"
+                    />
+                  </div>
+                  {fieldErrors.pairingCode && (
+                    <p className="mt-1 text-xs text-[var(--cb-danger-text)]">{fieldErrors.pairingCode}</p>
+                  )}
+                </div>
+              )}
+
               <div>
-                <label className="block text-xs font-medium text-slate-300" htmlFor="email">
-                  Email
+                <label className="block text-xs font-semibold text-[var(--cb-text)]" htmlFor="deviceName">
+                  Device Name
                 </label>
                 <input
-                  id="email"
-                  type="email"
+                  id="deviceName"
+                  type="text"
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+                  maxLength={100}
+                  value={deviceName}
+                  onChange={(e) => setDeviceName(e.target.value)}
+                  className="cb-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
                 />
-                {fieldErrors.email && (
-                  <p className="mt-1 text-xs text-rose-400">{fieldErrors.email}</p>
-                )}
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-300" htmlFor="password">
-                  Password
-                </label>
-                <input
-                  id="password"
-                  type="password"
-                  required
-                  minLength={mode === 'register' ? 8 : 1}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === 'register' ? 'At least 8 characters' : 'Enter your password'}
-                  className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
-                />
-                {fieldErrors.password && (
-                  <p className="mt-1 text-xs text-rose-400">{fieldErrors.password}</p>
-                )}
-              </div>
-            </>
-          ) : (
-            <div>
-              <label className="block text-xs font-medium text-slate-300" htmlFor="pairingCode">
-                6-Digit Pairing Code
-              </label>
-              <input
-                id="pairingCode"
-                type="text"
-                inputMode="numeric"
-                pattern="\d{6}"
-                maxLength={6}
-                required
-                value={pairingCode}
-                onChange={(e) => setPairingCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="482915"
-                className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-3 text-center font-mono text-2xl tracking-[0.4em] text-sky-300 placeholder-slate-600 focus:border-sky-400 focus:outline-none"
-              />
-              {fieldErrors.pairingCode && (
-                <p className="mt-1 text-xs text-rose-400">{fieldErrors.pairingCode}</p>
-              )}
-            </div>
-          )}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="cb-btn-primary w-full rounded-xl py-2.5 text-sm font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {submitting
+                  ? 'Please wait...'
+                  : mode === 'register'
+                    ? 'Create Account & Pair Device'
+                    : mode === 'pair'
+                      ? 'Pair This Device'
+                      : 'Sign In & Sync Device'}
+              </button>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-300" htmlFor="deviceName">
-              This Device Name
-            </label>
-            <input
-              id="deviceName"
-              type="text"
-              required
-              maxLength={100}
-              value={deviceName}
-              onChange={(e) => setDeviceName(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
-            />
+              <p className="flex items-center justify-center gap-1.5 pt-1 text-[11px] text-[var(--cb-text-faint)]">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Stored privately inside your account &amp; IndexedDB session
+              </p>
+            </form>
           </div>
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-xl bg-sky-500 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50 cursor-pointer"
-          >
-            {submitting
-              ? 'Please wait...'
-              : mode === 'register'
-                ? 'Create Account & Pair Device'
-                : mode === 'pair'
-                  ? 'Pair This Device'
-                  : 'Sign In & Sync Device'}
-          </button>
-        </form>
+        </section>
       </div>
     </main>
   );
