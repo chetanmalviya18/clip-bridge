@@ -11,13 +11,20 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClipboardWatcherTest {
@@ -96,6 +103,58 @@ class ClipboardWatcherTest {
         gateway.setText("hello");
         watcher.pollOnce();
         assertTrue(authRevoked.get());
+    }
+
+    @Test
+    void blocksSensitiveCredentialsLocallyAndSupportsTimedPauseAutoResume() {
+        AgentConfig config = new AgentConfig(
+                "http://localhost:8081", 350L, 4096, 4096, Paths.get("unused.json")
+        );
+        AgentCredentials creds = new AgentCredentials(
+                "dev-1", "tok-1", "Win", 1L, "http://localhost:8081", true, false
+        );
+        FakeClipboardGateway localGateway = new FakeClipboardGateway();
+        RecordingSyncApiClient localApi = new RecordingSyncApiClient();
+        List<String> localWarnings = new ArrayList<>();
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-17T10:00:00Z"));
+        AtomicInteger autoResumeEvents = new AtomicInteger(0);
+        Clock mutableClock = new Clock() {
+            @Override public ZoneId getZone() { return ZoneId.of("UTC"); }
+            @Override public Clock withZone(ZoneId zone) { return this; }
+            @Override public Instant instant() { return now.get(); }
+        };
+
+        ClipboardWatcher timedWatcher = new ClipboardWatcher(
+                config,
+                () -> creds,
+                localGateway,
+                localApi,
+                localWarnings::add,
+                null,
+                mutableClock,
+                autoResumeEvents::incrementAndGet
+        );
+
+        // OTP & bank password blocked with zero uploads
+        localGateway.setText("482910");
+        timedWatcher.pollOnce();
+        localGateway.setText("Bank@2026#");
+        timedWatcher.pollOnce();
+        assertTrue(localApi.pushedContents.isEmpty());
+        assertEquals(2, localWarnings.size());
+
+        // 5-minute pause blocks normal URLs until clock advances 5 minutes
+        timedWatcher.pauseFor(Duration.ofMinutes(5));
+        assertTrue(timedWatcher.isTimedPauseActive());
+        localGateway.setText("https://spring.io");
+        timedWatcher.pollOnce();
+        assertTrue(localApi.pushedContents.isEmpty());
+
+        now.set(now.get().plus(Duration.ofMinutes(5)).plusSeconds(1));
+        timedWatcher.pollOnce();
+        assertFalse(timedWatcher.isTimedPauseActive());
+        assertEquals(1, autoResumeEvents.get());
+        assertEquals(List.of("https://spring.io"), localApi.pushedContents);
     }
 
     private static final class FakeClipboardGateway implements ClipboardGateway {

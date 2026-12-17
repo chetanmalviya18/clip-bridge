@@ -1,6 +1,6 @@
 # Feature Spec: Desktop Java 21 SystemTray Agent (`requirements.md`)
 
-**Status:** Draft — Pending User Approval (SDD Stage 1 of 3)  
+**Status:** Draft Update (`FR-5`) — Pending User Approval (SDD Stage 1 of 3)  
 **Feature Directory:** `.specs/desktop-agent/`  
 **Parent Spec:** [requirements.md](file:///d:/My-Projects/Java%20Full%20STack/ClipBridge/.specs/clipbridge/requirements.md)  
 **Branch:** `feat/desktop-agent`
@@ -78,6 +78,23 @@ Implement **`clipbridge-desktop-agent`**, a lightweight standalone Java 21 backg
 * **FR-4.2 (Safe Shutdown & Headless Fallback):**
   * If `SystemTray.isSupported()` is `false` (or `--headless` flag is passed), log clearly and run headless via background executor/shutdown hook without throwing `HeadlessException` or `AWTError`.
   * Register a JVM shutdown hook so `Exit` or `Ctrl+C` closes STOMP, stops the clipboard scheduler, and exits cleanly.
+
+### FR-5: Local Sensitive Content Guard & 5-Minute Privacy Pause
+* **FR-5.1 (Pre-Upload Local Secret & Financial Filtering):**
+  * Inspect copied clipboard text in memory on the desktop agent **before** making any HTTP call to `:8081`.
+  * Block upload locally (updating `lastLocalHash` so the item is not re-warned every `350ms` and showing a non-intrusive Tray notice without echoing the secret text) whenever the text matches any of:
+    1. **OTPs & PINs:** Single-line `4` to `8` digit numeric codes (e.g. `482910`, `1234`).
+    2. **Payment Cards:** `13` to `19` digit credit/debit card numbers (with optional spaces or hyphens) that pass the **Luhn checksum** (or CVV-style patterns paired with card labels).
+    3. **Everyday Password-Shaped Tokens:** Single-line strings (`8` to `48` chars, containing **no whitespace** and **not** an `http`/`https` URL or filesystem path) that mix multiple character classes with digits/special characters (e.g. `Bank@2026#`, `Hdfc$9912`), preventing accidental syncing of banking/email passwords while allowing normal sentences, URLs, and CLI commands (`git status`, `mvn test`).
+    4. **Developer & API Secrets:** Private keys (`-----BEGIN ... PRIVATE KEY-----`), JWTs (`eyJ...`), Bearer headers (`Authorization: Bearer ...`), common provider keys (`AKIA...`, `ghp_...`, `github_pat_...`, `sk-...`, `AIza...`, `xoxb-...`), connection strings with embedded credentials (`://user:pass@`), and `.env`/config secret assignments (`PASSWORD=`, `SECRET=`, `API_KEY=`, `TOKEN=`, `PIN=`).
+* **FR-5.2 (5-Minute Privacy Pause in SystemTray):**
+  * Add a **"Pause Sync for 5 min"** Tray menu item that sets timed pause (`pauseUntil = Instant.now().plusMinutes(5)`), updates Tray status (`ClipBridge — Paused (5m)`), and **automatically resumes** syncing when the timer expires (or immediately if user unchecks `Pause Sync`).
+  * Ensure all logs and tray notifications for blocked secrets redact the raw clipboard value completely.
+
+**Acceptance Criteria:**
+1. Copying an OTP (`482910`), a Luhn-valid Visa card (`4111 1111 1111 1111`), a banking password (`Bank@2026#`), or a JWT/`.env` secret causes **zero** network calls to `:8081` and records no plain secret text in logs.
+2. Normal developer/student clips (`https://linkedin.com/jobs/view/123`, `docker compose up -d`, `mvn spring-boot:run`, normal prose) continue syncing automatically.
+3. Clicking **"Pause Sync for 5 min"** suspends capture immediately and auto-resumes after 5 minutes.
 
 ---
 

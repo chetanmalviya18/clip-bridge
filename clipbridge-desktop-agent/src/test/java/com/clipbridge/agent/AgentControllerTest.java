@@ -109,6 +109,7 @@ class AgentControllerTest {
 
     private static final class NoOpActions implements TrayController.Actions {
         @Override public void onTogglePause(boolean paused) {}
+        @Override public void onPauseForMinutes(int minutes) {}
         @Override public void onToggleAutoCopy(boolean autoCopy) {}
         @Override public void onToggleAutoOpen(boolean autoOpen) {}
         @Override public void onOpenWebVault() {}

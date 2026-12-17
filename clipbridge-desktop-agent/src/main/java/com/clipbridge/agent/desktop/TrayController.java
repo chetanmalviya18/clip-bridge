@@ -28,6 +28,7 @@ public class TrayController {
 
     public interface Actions {
         void onTogglePause(boolean paused);
+        void onPauseForMinutes(int minutes);
         void onToggleAutoCopy(boolean autoCopy);
         void onToggleAutoOpen(boolean autoOpen);
         void onOpenWebVault();
@@ -42,6 +43,7 @@ public class TrayController {
     private TrayIcon trayIcon;
     private MenuItem statusItem;
     private CheckboxMenuItem pauseItem;
+    private MenuItem pauseFiveMinItem;
     private CheckboxMenuItem autoCopyItem;
     private CheckboxMenuItem autoOpenItem;
     private MenuItem unpairItem;
@@ -74,6 +76,7 @@ public class TrayController {
             boolean paired,
             boolean connected,
             boolean paused,
+            boolean timedPaused,
             boolean autoCopy,
             boolean autoOpen
     ) {
@@ -83,6 +86,8 @@ public class TrayController {
         String statusText;
         if (!paired) {
             statusText = "ClipBridge — Not Paired";
+        } else if (timedPaused) {
+            statusText = "ClipBridge — Paused (5m)";
         } else if (paused) {
             statusText = "ClipBridge — Sync Paused";
         } else if (connected) {
@@ -96,8 +101,11 @@ public class TrayController {
                 statusItem.setLabel(statusText);
             }
             if (pauseItem != null) {
-                pauseItem.setState(paused);
+                pauseItem.setState(paused || timedPaused);
                 pauseItem.setEnabled(paired);
+            }
+            if (pauseFiveMinItem != null) {
+                pauseFiveMinItem.setEnabled(paired);
             }
             if (autoCopyItem != null) {
                 autoCopyItem.setState(autoCopy);
@@ -146,6 +154,9 @@ public class TrayController {
         pauseItem = new CheckboxMenuItem("Pause Sync", false);
         pauseItem.addItemListener(e -> actions.onTogglePause(pauseItem.getState()));
 
+        pauseFiveMinItem = new MenuItem("Pause Sync for 5 min");
+        pauseFiveMinItem.addActionListener(e -> actions.onPauseForMinutes(5));
+
         autoCopyItem = new CheckboxMenuItem("Auto-Copy Incoming", true);
         autoCopyItem.addItemListener(e -> actions.onToggleAutoCopy(autoCopyItem.getState()));
 
@@ -167,6 +178,7 @@ public class TrayController {
         menu.add(statusItem);
         menu.addSeparator();
         menu.add(pauseItem);
+        menu.add(pauseFiveMinItem);
         menu.add(autoCopyItem);
         menu.add(autoOpenItem);
         menu.addSeparator();

@@ -7,6 +7,9 @@ import com.clipbridge.agent.config.AgentCredentials;
 import lombok.extern.slf4j.Slf4j;
 
 import java.net.URI;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.Executors;
@@ -17,7 +20,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Polls the OS clipboard every 350ms, guards payload sizes, and prevents remote echo loops with SHA-256.
+ * Polls the OS clipboard every 350ms, filters sensitive credentials locally, and prevents remote echo loops.
  */
 @Slf4j
 public class ClipboardWatcher implements Runnable {
@@ -28,8 +31,11 @@ public class ClipboardWatcher implements Runnable {
     private final SyncApiClient apiClient;
     private final Consumer<String> warningNotifier;
     private final Runnable onAuthRevoked;
+    private final Clock clock;
+    private final Runnable onTimedPauseExpired;
 
     private final AtomicBoolean paused = new AtomicBoolean(false);
+    private volatile Instant pauseUntil;
     private volatile String lastLocalHash;
     private volatile String lastRemoteHash;
     private ScheduledExecutorService executor;
@@ -42,12 +48,36 @@ public class ClipboardWatcher implements Runnable {
             Consumer<String> warningNotifier,
             Runnable onAuthRevoked
     ) {
+        this(
+                config,
+                credentialsSupplier,
+                clipboardGateway,
+                apiClient,
+                warningNotifier,
+                onAuthRevoked,
+                Clock.systemDefaultZone(),
+                null
+        );
+    }
+
+    public ClipboardWatcher(
+            AgentConfig config,
+            Supplier<AgentCredentials> credentialsSupplier,
+            ClipboardGateway clipboardGateway,
+            SyncApiClient apiClient,
+            Consumer<String> warningNotifier,
+            Runnable onAuthRevoked,
+            Clock clock,
+            Runnable onTimedPauseExpired
+    ) {
         this.config = config;
         this.credentialsSupplier = credentialsSupplier;
         this.clipboardGateway = clipboardGateway;
         this.apiClient = apiClient;
         this.warningNotifier = warningNotifier != null ? warningNotifier : msg -> {};
         this.onAuthRevoked = onAuthRevoked != null ? onAuthRevoked : () -> {};
+        this.clock = clock != null ? clock : Clock.systemDefaultZone();
+        this.onTimedPauseExpired = onTimedPauseExpired != null ? onTimedPauseExpired : () -> {};
     }
 
     public synchronized void start() {
@@ -71,10 +101,26 @@ public class ClipboardWatcher implements Runnable {
 
     public void setPaused(boolean paused) {
         this.paused.set(paused);
+        if (!paused) {
+            this.pauseUntil = null;
+        }
+    }
+
+    public void pauseFor(Duration duration) {
+        if (duration == null || duration.isNegative() || duration.isZero()) {
+            return;
+        }
+        this.paused.set(false);
+        this.pauseUntil = clock.instant().plus(duration);
+    }
+
+    public boolean isTimedPauseActive() {
+        Instant deadline = this.pauseUntil;
+        return deadline != null && clock.instant().isBefore(deadline);
     }
 
     public boolean isPaused() {
-        return paused.get();
+        return paused.get() || isTimedPauseActive();
     }
 
     /**
@@ -103,7 +149,13 @@ public class ClipboardWatcher implements Runnable {
     }
 
     public void pollOnce() {
-        if (paused.get()) {
+        Instant deadline = this.pauseUntil;
+        if (deadline != null && !clock.instant().isBefore(deadline)) {
+            this.pauseUntil = null;
+            log.info("Timed privacy pause expired; clipboard auto-sync resumed");
+            onTimedPauseExpired.run();
+        }
+        if (isPaused()) {
             return;
         }
 
@@ -139,6 +191,15 @@ public class ClipboardWatcher implements Runnable {
             lastLocalHash = currentHash;
             String warning = "Skipped oversized clipboard text (> " + (config.maxTextBytes() / 1024) + " KB)";
             log.warn(warning);
+            warningNotifier.accept(warning);
+            return;
+        }
+
+        Optional<String> sensitiveReason = SensitiveContentFilter.detectSensitiveReason(text);
+        if (sensitiveReason.isPresent()) {
+            lastLocalHash = currentHash;
+            String warning = "Skipped sensitive clipboard item (" + sensitiveReason.get() + ")";
+            log.info(warning);
             warningNotifier.accept(warning);
             return;
         }

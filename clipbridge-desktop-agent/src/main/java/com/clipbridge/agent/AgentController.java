@@ -20,6 +20,8 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -56,7 +58,9 @@ public class AgentController implements TrayController.Actions {
                 clipboardGateway,
                 apiClient,
                 trayController::notifyWarning,
-                this::handleAuthRevoked
+                this::handleAuthRevoked,
+                Clock.systemDefaultZone(),
+                this::refreshTrayState
         );
         this.stompClient = new StompWebSocketClient(
                 () -> currentCredentials,
@@ -154,6 +158,16 @@ public class AgentController implements TrayController.Actions {
     public void onTogglePause(boolean paused) {
         clipboardWatcher.setPaused(paused);
         refreshTrayState();
+    }
+
+    @Override
+    public void onPauseForMinutes(int minutes) {
+        clipboardWatcher.pauseFor(Duration.ofMinutes(minutes));
+        refreshTrayState();
+        trayController.notifyInfo(
+                "Privacy Pause Enabled",
+                "Clipboard auto-capture paused for " + minutes + " minutes."
+        );
     }
 
     @Override
@@ -346,7 +360,14 @@ public class AgentController implements TrayController.Actions {
         boolean paired = creds != null && creds.isPaired();
         boolean autoCopy = creds == null || creds.autoCopyEnabled();
         boolean autoOpen = creds != null && creds.autoOpenUrls();
-        trayController.updateState(paired, wsConnected.get(), clipboardWatcher.isPaused(), autoCopy, autoOpen);
+        trayController.updateState(
+                paired,
+                wsConnected.get(),
+                clipboardWatcher.isPaused(),
+                clipboardWatcher.isTimedPauseActive(),
+                autoCopy,
+                autoOpen
+        );
     }
 
     private String summarize(ClipPushMessage clip) {

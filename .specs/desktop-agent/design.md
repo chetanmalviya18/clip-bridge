@@ -1,6 +1,6 @@
 # Feature Spec: Desktop Java 21 SystemTray Agent (`design.md`)
 
-**Status:** Draft — Pending User Approval (SDD Stage 2 of 3)  
+**Status:** Draft Update (`FR-5`) — Pending User Approval (SDD Stage 2 of 3)  
 **Based On:** [requirements.md](file:///d:/My-Projects/Java%20Full%20STack/ClipBridge/.specs/desktop-agent/requirements.md)  
 **Branch:** `feat/desktop-agent`
 
@@ -97,6 +97,20 @@
 * `AgentController`:
   * Coordinates startup (loads credentials, optionally runs `--pair` / stdin pairing), refreshes preferences via `GET /api/v1/devices`, starts `StompWebSocketClient` + 350ms `ClipboardWatcher`, handles incoming clips (`autoCopyEnabled` → `clipboardWatcher.markRemoteCopied(...)` + `TrayController.notifyInfo(...)`; `autoOpenUrls` & `URL` → `browserOpener.openUrl(...)`), handles `401` token revocation cleanly, and registers a JVM shutdown hook.
 
+### 2.6 Sensitive Content Guard & 5-Minute Privacy Pause (`clipboard/SensitiveContentFilter.java`)
+* `SensitiveContentFilter` (`@NoArgsConstructor` / pure utility `detectSensitiveReason(String text)` → `Optional<String>`):
+  * Evaluates trimmed clipboard text **before** `SyncApiClient.pushTextClip(...)` (returns human-readable reason category without including any raw secret text!):
+    1. **`OTP / PIN`:** Single-line `^\d{4,8}$` (e.g. `482910`).
+    2. **`Payment Card`:** Single-line `13`–`19` digits (allowing spaces/hyphens) that passes the **Luhn checksum** (`passesLuhn(digits)`).
+    3. **`Private Key / Dev Secret`:** Matches `-----BEGIN [A-Z ]*PRIVATE KEY-----`, JWT (`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`), `Authorization: Bearer ...`, known tokens (`AKIA[0-9A-Z]{16}`, `ghp_[A-Za-z0-9]{20,}`, `github_pat_[A-Za-z0-9_]{20,}`, `sk-[A-Za-z0-9_-]{16,}`, `AIza[0-9A-Za-z_-]{20,}`, `xox[baprs]-[A-Za-z0-9-]{10,}`), inline credential URIs (`https?://[^/\s:]+:[^/\s@]+@`, `postgres(?:ql)?://[^/\s:]+:[^/\s@]+@`, `mongodb(?:\+srv)?://[^/\s:]+:[^/\s@]+@`), or `.env`/config secret assignments (`(?i)^(?:export\s+)?[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|API_KEY|TOKEN|PIN)[A-Z0-9_]*\s*[:=]\s*\S+`).
+    4. **`Password-like Token`:** Single-line, length `8..48`, contains **no whitespace**, does **not** start with `http://`/`https://`/`/`/`C:\`/`~\`, is **not** a camelCase/snake_case Java identifier (`^[a-zA-Z_][a-zA-Z0-9_]*$` or `com.pkg.Class` dotted identifier), and contains at least one special symbol (`!@#$%^&*_-+=?~`) AND either a digit or mixed case (e.g., `Bank@2026#`, `Hdfc$9912`, `Chetan#1998`).
+* **`ClipboardWatcher` Integration & Timed Pause:**
+  * Add `Clock` / `volatile Instant pauseUntil` and `pauseFor(Duration duration)` + `resumeSync()` helpers.
+  * When `paused.get()` is `true` or `pauseUntil != null`: if `clock.instant().isBefore(pauseUntil)`, skip polling; once `clock.instant()` passes `pauseUntil`, clear `pauseUntil = null`, invoke `onAutoResumed` callback (refreshing Tray state + balloon), and resume seamlessly.
+  * Before `apiClient.pushTextClip(...)`, call `SensitiveContentFilter.detectSensitiveReason(text)`: if present, set `lastLocalHash = currentHash` (never retry every 350ms), emit `"Skipped sensitive clipboard item (" + reason + ")"` via `warningNotifier`, and return without calling HTTP.
+* **`TrayController` & `AgentController`:**
+  * Add `"Pause Sync for 5 min"` `MenuItem` calling `actions.onPauseForMinutes(5)` and displaying `"ClipBridge — Paused (5m)"` while timed pause is active.
+
 ---
 
 ## 3. Verification Strategy
@@ -104,7 +118,8 @@
   * `HashUtilTest`: deterministic SHA-256 hex digest verification.
   * `CredentialsStoreTest`: JSON roundtrip & persistent `deviceUuid` on temp `Path`.
   * `StompFrameCodecTest`: encoding `CONNECT`/`SUBSCRIBE`/`SEND`/`DISCONNECT` and decoding `CONNECTED`, split/chunked `MESSAGE`, `ERROR`, and heartbeat frames.
-  * `ClipboardWatcherTest`: fake `ClipboardGateway` + fake `SyncApiClient` verifying 350ms deduplication (`lastLocalHash`), incoming remote echo prevention (`lastRemoteHash`), `100 KB` text limit, `2 MB` image limit, and pause toggle.
+  * `SensitiveContentFilterTest`: verifies OTPs (`482910`), Luhn-valid cards (`4111 1111 1111 1111`), everyday passwords (`Bank@2026#`), JWTs, `.env` `PASSWORD=`, and private keys are blocked, while URLs (`https://linkedin.com/jobs/view/123`), CLI commands (`mvn spring-boot:run`), normal prose, and Java class names (`ClipVaultService`) are allowed.
+  * `ClipboardWatcherTest`: fake `ClipboardGateway` + fake `SyncApiClient` verifying 350ms deduplication (`lastLocalHash`), incoming remote echo prevention (`lastRemoteHash`), `100 KB` text limit, `2 MB` image limit, `Pause 5 min` auto-resume via injectable `Clock`, and `SensitiveContentFilter` zero-upload enforcement.
   * `BrowserOpenerTest`: validates `http`/`https` allowed and `file://`/`javascript:` rejected.
 * **Fat JAR Packaging (`mvn -f clipbridge-desktop-agent/pom.xml package`):**
   * Verifies `maven-shade-plugin` produces executable `target/clipbridge-desktop-agent-0.1.0-SNAPSHOT.jar`.
