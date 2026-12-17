@@ -4,11 +4,13 @@ server:
 spring:
   application:
     name: clip-vault-service
+  config:
+    import: optional:file:.env[.properties],optional:file:../.env[.properties]
   threads:
     virtual:
       enabled: true
   datasource:
-    url: jdbc:postgresql://localhost:5432/${POSTGRES_VAULT_DB:clipbridge_vault}
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:5433}/${POSTGRES_VAULT_DB:clipbridge_vault}
     username: ${POSTGRES_USER:clipbridge}
     password: ${POSTGRES_PASSWORD:clipbridge_pass}
     hikari:
@@ -53,3 +55,5 @@ clipbridge:
     secret: ${CLIPBRIDGE_JWT_SECRET:dev-only-change-me-clipbridge-jwt-secret-min-32-chars-long}
   internal:
     secret: ${CLIPBRIDGE_INTERNAL_SECRET:dev-only-change-me-clipbridge-internal-secret}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}

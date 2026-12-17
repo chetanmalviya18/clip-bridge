@@ -4,11 +4,13 @@ server:
 spring:
   application:
     name: device-sync-service
+  config:
+    import: optional:file:.env[.properties],optional:file:../.env[.properties]
   threads:
     virtual:
       enabled: true
   datasource:
-    url: jdbc:postgresql://localhost:5432/${POSTGRES_DEVICES_DB:clipbridge_devices}
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:5433}/${POSTGRES_DEVICES_DB:clipbridge_devices}
     username: ${POSTGRES_USER:clipbridge}
     password: ${POSTGRES_PASSWORD:clipbridge_pass}
     hikari:
@@ -48,6 +50,8 @@ springdoc:
 clipbridge:
   jwt:
     secret: ${CLIPBRIDGE_JWT_SECRET:dev-only-change-me-clipbridge-jwt-secret-min-32-chars-long}
+    user-token-expiration-ms: 604800000
+    device-token-expiration-ms: 2592000000
   internal:
     secret: ${CLIPBRIDGE_INTERNAL_SECRET:dev-only-change-me-clipbridge-internal-secret}
     vault-base-url: ${CLIPBRIDGE_VAULT_URL:http://localhost:8082}
