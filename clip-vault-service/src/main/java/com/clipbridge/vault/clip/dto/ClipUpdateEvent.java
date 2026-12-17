@@ -2,6 +2,7 @@ package com.clipbridge.vault.clip.dto;
 
 import com.clipbridge.vault.clip.ClipItem;
 import com.clipbridge.vault.clip.ClipStatus;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.time.Instant;
 import java.util.Map;
@@ -15,8 +16,8 @@ public record ClipUpdateEvent(
         UUID clipUuid,
         Long userId,
         ClipStatus status,
-        boolean pinned,
-        boolean overdue,
+        @JsonProperty("isPinned") boolean pinned,
+        @JsonProperty("isOverdue") boolean overdue,
         Map<String, Object> metadata,
         Instant openedAt
 ) {
