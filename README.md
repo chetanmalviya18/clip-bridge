@@ -19,7 +19,7 @@ Built to eliminate the clutter of messaging yourself job links, terminal command
 | Challenge | Solution Implemented | Design Goal |
 |---|---|---|
 | **Echo-loop & burst prevention** | Dual-layer SHA-256 deduplication: `ClipboardWatcher` tracks `lastLocalHash` & `lastRemoteHash` locally before uploading, while `device-sync-service` enforces Redis `SETNX dedup:{userId}:{sha256}` (`TTL 5s`) | Writing an incoming clip to the Windows clipboard does not echo back, and rapid double-copies are deduplicated within a 5-second window |
-| **Everyday credential & privacy guard** | `SensitiveContentFilter` inspects clipboard text locally in memory **before** any HTTP call—detecting 4–8 digit OTPs/PINs, Luhn-checked 13–19 digit payment cards, password-shaped tokens (`Bank@2026#`), private keys, JWTs, API tokens, and `.env` secrets—paired with **"Pause Sync for 5 min"** in SystemTray | Heuristic filter blocks common sensitive patterns from being uploaded; matched text is not logged; sync auto-resumes after 5 minutes |
+| **Everyday credential & privacy guard** | `SensitiveContentFilter` inspects clipboard text locally in memory **before** any HTTP call—detecting 4–8 digit OTPs/PINs, Luhn-checked 13–19 digit payment cards, password-shaped tokens (`Bank@2026#`), private keys, JWTs, API tokens, and `.env` secrets—paired with **"Pause Sync for 5 min"** in SystemTray | Heuristic filter blocks common sensitive patterns without logging raw values; unrecognized plain strings can be shielded manually with the 5-minute Privacy Pause |
 | **Offline delivery & multi-device fan-out** | STOMP `/ws-clip` tracks live `online:device:{deviceUuid}` heartbeats (`TTL 30s`); offline targets buffer payloads into bounded Redis Lists (`offline:queue:{deviceUuid}`, `LTRIM -100`, `TTL 7d`) drained automatically on `/user/queue/clips` subscribe | Missed mobile shares or desktop copies arrive in FIFO order (capped at latest 100 items) when an offline device reconnects |
 | **Zero-trust auth & instant revocation** | Stateless **HS256 JWTs** (`USER` + long-lived `DEVICE` tokens paired via 6-digit Redis codes with IP rate limiting), strict `userId` isolation, and `revoked:device:{deviceUuid}` Redis cache checked in `O(1)` by both `:8081` and `:8082` | Revoking a lost phone or desktop blocks both REST and STOMP access via Redis cache lookup without extra database writes per request |
 | **SSRF-safe async URL enrichment** | Kafka `clip.events` persists `clip_items` idempotently (`clipUuid`), then triggers `@Async` Java 21 Virtual Thread scraping via Jsoup (`<= 5s`, `512 KB` cap, `followRedirects(false)` + 1-hop check) guarded by `SsrfValidator` DNS IP filtering, broadcasting `ENRICHED` updates via Redis Pub/Sub → `/user/queue/updates` | Blocks loopback, RFC 1918, link-local (`169.254.0.0/16`), and redirect SSRF targets without blocking clip delivery |
@@ -48,11 +48,13 @@ flowchart LR
     REDIS -->|"user:clips:{userId} -> /user/queue/updates"| SYNC
 ```
 
-### Why Text Uses Kafka While Screenshots Use Internal HTTP
+---
 
-ClipBridge separates metadata event streaming from binary image transfer deliberately:
-* **Text, URLs, commands, and code snippets (`<= 100 KB`)** publish lightweight `ClipCreatedEvent` records asynchronously to Kafka (`clip.events`) while STOMP/Redis delivers the clip immediately. This keeps ingestion latency independent of database writes and Jsoup OpenGraph scraping.
-* **Screenshots (`<= 2 MB` PNG/JPEG/WebP)** stream synchronously from `device-sync-service` (`:8081`) to `clip-vault-service` (`:8082`, `POST /internal/clips/media`) **before** `:8081` broadcasts `ClipPushMessage` over STOMP. Uploading the `BYTEA` payload upfront avoids pushing multi-megabyte binary blobs through Kafka broker logs and eliminates `404` race conditions when online browsers immediately request `GET /api/v1/clips/{clipUuid}/image`. `:8081` still emits the trailing `IMAGE` `ClipCreatedEvent` to Kafka for consistent audit/event flow, and `:8082` (`ClipPersistenceService.persistIfAbsent`) checks `existsByClipUuid(clipUuid)` to skip it idempotently.
+## Design Decisions
+
+### Why text uses Kafka and screenshots use internal HTTP
+
+Text clips (`<= 100 KB`) are delivered live first over STOMP or queued in Redis for offline devices, then published to Kafka so `clip-vault-service` can classify, store, and enrich URLs asynchronously without slowing down live sync. Its Kafka consumer retries failed records twice at 1-second intervals before skipping them and checks `existsByClipUuid` so duplicate deliveries do not create duplicate rows. Screenshots (up to 2 MB) are sent synchronously over an internal HTTP call (`/internal/clips/media`) and saved before the clip is broadcast, ensuring devices do not request `/api/v1/clips/{clipUuid}/image` before the image is stored and keeping 2 MB binary payloads out of Kafka (whose default maximum message size is about 1 MB). A metadata-only `IMAGE` event still goes to Kafka afterward and is skipped by the consumer as an already-saved duplicate. The main tradeoff is that the Kafka publish happens after live delivery and is not awaited, so if the broker is down the clip reaches devices but is not saved in the vault, and the async send failure is not logged.
 
 ---
 
