@@ -55,7 +55,8 @@ class KafkaClipConsumerContainerTest {
 
     @Container
     @ServiceConnection
-    static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:3.9.0"));
+    static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:3.9.0"))
+            .withEnv("KAFKA_LISTENERS", "PLAINTEXT://0.0.0.0:9092,BROKER://0.0.0.0:9093,CONTROLLER://localhost:9094");
 
     @TestConfiguration
     static class KafkaTestTopicConfig {
