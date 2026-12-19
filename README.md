@@ -1,12 +1,13 @@
 # ClipBridge — Real-Time Cross-Device Actionable Clipboard & Link-Dispatch Platform
 
+[![CI](https://github.com/chetanmalviya18/clip-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/chetanmalviya18/clip-bridge/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21%20Virtual%20Threads-orange?style=flat-square&logo=openjdk)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.16-brightgreen?style=flat-square&logo=springboot)
 ![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-3.9%20KRaft-231F20?style=flat-square&logo=apachekafka)
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20JSONB-4169E1?style=flat-square&logo=postgresql)
 ![React](https://img.shields.io/badge/React%2019-TypeScript%20PWA-61DAFB?style=flat-square&logo=react)
-![Tests](https://img.shields.io/badge/Automated%20Tests-95%20Tests%20%7C%2040%20Classes-blue?style=flat-square)
+![Tests](https://img.shields.io/badge/Automated%20Tests-97%20Tests%20%7C%2040%20Classes-blue?style=flat-square)
 
 An event-driven, multi-user **Cross-Device Clipboard & Link-Dispatch Platform** engineered with **Java 21 (Virtual Threads)**, **Spring Boot 3.5.16**, **STOMP WebSockets**, **PostgreSQL 16 (`JSONB` + `tsvector` + Flyway)**, **Redis 7 (Presence, Pub/Sub & Offline Queues)**, **Apache Kafka 3.9 (KRaft)**, **React 19 + TypeScript PWA**, and a standalone **Java 21 OS SystemTray Daemon**.
 
@@ -58,6 +59,22 @@ Text clips (`<= 100 KB`) are delivered live first over STOMP or queued in Redis 
 
 ---
 
+## Known Limitations & Future Work
+
+- **No Kafka outbox or publish retries:** Broker outages lose persistence after live sync (failures are logged); add a transactional outbox table for guaranteed delivery.
+- **Ephemeral offline queue:** Redis caps queues at 100 items (7-day TTL) without AOF or volumes; enable Redis AOF persistence or back queues with PostgreSQL.
+- **No end-to-end encryption:** `clip_items.raw_content` is stored as plaintext `TEXT` so the server can classify and search clips; add client-side encryption for private clips.
+- **Single-instance watchdog:** `ForgottenLinkWatchdog` uses Spring `@Scheduled` without a distributed lock, risking duplicate alerts across replicas; add ShedLock or PostgreSQL advisory locks.
+- **Missed status updates while disconnected:** Redis Pub/Sub skips offline devices and STOMP reconnect does not refetch; call `GET /api/v1/clips` on reconnect.
+- **Heuristic privacy filter:** Multi-line text skips OTP, card, and password checks, and 8–48-char symbol strings can false-positive; add user allowlists or tighter match rules.
+- **IP-only pairing rate limit:** Pairing throttles invalid codes only per client IP (5 tries per 60s); add per-account lockouts and longer pairing tokens.
+- **Shared HS256 JWT secret:** Both services share one symmetric secret so `clip-vault-service` could mint tokens; switch to asymmetric RS256 or EdDSA signing.
+- **Unindexed partial-text search:** Substring queries fall back to leading-wildcard `ILIKE` without `pg_trgm`, risking sequential scans at scale; add a PostgreSQL `pg_trgm` GIN index.
+- **Unautomated PWA and tray UI:** Mobile Share Target, `sw.js`, and `TrayController` menu clicks rely on manual testing; add Playwright and headless tray-action tests.
+- **Database-stored screenshots:** Images up to 2 MB live in PostgreSQL `BYTEA`, bloating backups over time; offload media blobs to S3 or MinIO.
+
+---
+
 ## Microservices & Clients Breakdown
 
 | Component | Port / Runtime | Data Store / Infra | Key Responsibilities |
@@ -71,13 +88,13 @@ Text clips (`<= 100 KB`) are delivered live first over STOMP or queued in Redis 
 
 ## Testing & Quality
 
-The repository includes **40 test classes (95 `@Test` methods)**: **90 fast unit / MockMvc / H2 tests** across both microservices and the desktop agent, plus **5 Docker-backed Testcontainers tests** (`@Tag("testcontainers")`, `disabledWithoutDocker = true`) verifying real **PostgreSQL 16** (Flyway + generated `tsvector` + escaped `ILIKE` + `JSONB` + `BYTEA` cascade), **Redis 7** (`OfflineQueueService` bounded FIFO + 7-day TTL + `DeviceRevocationStore`), and **Apache Kafka 3.9 KRaft** (`ClipEventsKafkaConsumer` poison-pill recovery + idempotency).
+The repository includes **40 test classes (97 `@Test` methods)**: **92 fast unit / MockMvc / H2 tests** across both microservices and the desktop agent, plus **5 Docker-backed Testcontainers tests** (`@Tag("testcontainers")`, `disabledWithoutDocker = true`) verifying real **PostgreSQL 16** (Flyway + generated `tsvector` + escaped `ILIKE` + `JSONB` + `BYTEA` cascade), **Redis 7** (`OfflineQueueService` bounded FIFO + 7-day TTL + `DeviceRevocationStore`), and **Apache Kafka 3.9 KRaft** (`ClipEventsKafkaConsumer` poison-pill recovery + idempotency).
 
 <details>
-<summary><strong>Run Tests & Build Checks per Module (95 Automated Java Tests + Frontend Build)</strong></summary>
+<summary><strong>Run Tests & Build Checks per Module (97 Automated Java Tests + Frontend Build)</strong></summary>
 
 ```bash
-# Device Sync Service (38 unit/H2 tests + 2 Redis/Postgres Testcontainers tests across 16 classes)
+# Device Sync Service (40 unit/H2 tests + 2 Redis/Postgres Testcontainers tests across 16 classes)
 mvn -f device-sync-service/pom.xml test
 
 # Clip Vault Service (34 unit/H2 tests + 3 Postgres/Kafka Testcontainers tests across 15 classes)
