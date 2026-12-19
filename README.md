@@ -6,7 +6,7 @@
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20JSONB-4169E1?style=flat-square&logo=postgresql)
 ![React](https://img.shields.io/badge/React%2019-TypeScript%20PWA-61DAFB?style=flat-square&logo=react)
-![Tests](https://img.shields.io/badge/Automated%20Tests-90%20Tests%20%7C%2037%20Classes-blue?style=flat-square)
+![Tests](https://img.shields.io/badge/Automated%20Tests-95%20Tests%20%7C%2040%20Classes-blue?style=flat-square)
 
 An event-driven, multi-user **Cross-Device Clipboard & Link-Dispatch Platform** engineered with **Java 21 (Virtual Threads)**, **Spring Boot 3.5.16**, **STOMP WebSockets**, **PostgreSQL 16 (`JSONB` + `tsvector` + Flyway)**, **Redis 7 (Presence, Pub/Sub & Offline Queues)**, **Apache Kafka 3.9 (KRaft)**, **React 19 + TypeScript PWA**, and a standalone **Java 21 OS SystemTray Daemon**.
 
@@ -16,14 +16,14 @@ Built to eliminate the clutter of messaging yourself job links, terminal command
 
 ## Core Engineering Highlights
 
-| Challenge | Solution Implemented | Verified Guarantee |
+| Challenge | Solution Implemented | Design Goal |
 |---|---|---|
-| **Echo-loop & burst prevention** | Dual-layer SHA-256 deduplication: `ClipboardWatcher` tracks `lastLocalHash` & `lastRemoteHash` locally before uploading, while `device-sync-service` enforces Redis `SETNX dedup:{userId}:{sha256}` (`TTL 5s`) | Writing an incoming clip to the Windows clipboard never echoes back; rapid double-copies never flood Kafka or devices |
-| **Everyday credential & privacy guard** | `SensitiveContentFilter` inspects clipboard text locally in memory **before** any HTTP call—blocking 4–8 digit OTPs/PINs, Luhn-checked 13–19 digit payment cards, password-like tokens (`Bank@2026#`), private keys, JWTs, API tokens, and `.env` secrets—plus **"Pause Sync for 5 min"** in SystemTray | Sensitive credentials never leave the PC, with zero raw secret text logged and automatic sync resumption after 5 minutes |
-| **Offline delivery & multi-device fan-out** | STOMP `/ws-clip` tracks live `online:device:{deviceUuid}` heartbeats (`TTL 30s`); offline targets buffer payloads into bounded Redis Lists (`offline:queue:{deviceUuid}`, `LTRIM -100`, `TTL 7d`) drained automatically on `/user/queue/clips` subscribe | Missed mobile shares or desktop copies arrive in FIFO order the moment an offline laptop reconnects |
-| **Zero-trust auth & instant revocation** | Stateless **HS256 JWTs** (`USER` + long-lived `DEVICE` tokens paired via 6-digit Redis codes with IP rate limiting), strict `userId` isolation, and `revoked:device:{deviceUuid}` Redis cache checked in `O(1)` by both `:8081` and `:8082` | Revoking a lost phone or desktop blocks both REST and STOMP access immediately without database polling |
-| **SSRF-safe async URL enrichment** | Kafka `clip.events` persists `clip_items` idempotently (`clipUuid`), then triggers `@Async` Java 21 Virtual Thread scraping via Jsoup (`<= 5s`, `512 KB` cap, `followRedirects(false)` + 1-hop check) guarded by `SsrfValidator` DNS IP filtering, broadcasting `ENRICHED` updates via Redis Pub/Sub → `/user/queue/updates` | Blocks loopback, RFC 1918, link-local (`169.254.0.0/16`), and redirect SSRF without stalling clip delivery |
-| **Hybrid PostgreSQL search & 24h watchdog** | `PostgresClipQueryRepository` combines GIN `tsvector` ranking with wildcard-escaped `ILIKE` (`raw_content`, `metadata->>'title'`, `metadata->>'domain'`) plus `BYTEA` media storage (`<= 2 MB`), alongside hourly `@Scheduled` `ForgottenLinkWatchdog` single-fire `OVERDUE` alerts | Partial keywords (`"jav"` → `"Java Engineer"`) match instantly; stale `UNOPENED` links trigger overdue banners cleanly once |
+| **Echo-loop & burst prevention** | Dual-layer SHA-256 deduplication: `ClipboardWatcher` tracks `lastLocalHash` & `lastRemoteHash` locally before uploading, while `device-sync-service` enforces Redis `SETNX dedup:{userId}:{sha256}` (`TTL 5s`) | Writing an incoming clip to the Windows clipboard does not echo back, and rapid double-copies are deduplicated within a 5-second window |
+| **Everyday credential & privacy guard** | `SensitiveContentFilter` inspects clipboard text locally in memory **before** any HTTP call—detecting 4–8 digit OTPs/PINs, Luhn-checked 13–19 digit payment cards, password-shaped tokens (`Bank@2026#`), private keys, JWTs, API tokens, and `.env` secrets—paired with **"Pause Sync for 5 min"** in SystemTray | Heuristic filter blocks common sensitive patterns without logging raw values; unrecognized plain strings can be shielded manually with the 5-minute Privacy Pause |
+| **Offline delivery & multi-device fan-out** | STOMP `/ws-clip` tracks live `online:device:{deviceUuid}` heartbeats (`TTL 30s`); offline targets buffer payloads into bounded Redis Lists (`offline:queue:{deviceUuid}`, `LTRIM -100`, `TTL 7d`) drained automatically on `/user/queue/clips` subscribe | Missed mobile shares or desktop copies arrive in FIFO order (capped at latest 100 items) when an offline device reconnects |
+| **Zero-trust auth & instant revocation** | Stateless **HS256 JWTs** (`USER` + long-lived `DEVICE` tokens paired via 6-digit Redis codes with IP rate limiting), strict `userId` isolation, and `revoked:device:{deviceUuid}` Redis cache checked in `O(1)` by both `:8081` and `:8082` | Revoking a lost phone or desktop blocks both REST and STOMP access via Redis cache lookup without extra database writes per request |
+| **SSRF-safe async URL enrichment** | Kafka `clip.events` persists `clip_items` idempotently (`clipUuid`), then triggers `@Async` Java 21 Virtual Thread scraping via Jsoup (`<= 5s`, `512 KB` cap, `followRedirects(false)` + 1-hop check) guarded by `SsrfValidator` DNS IP filtering, broadcasting `ENRICHED` updates via Redis Pub/Sub → `/user/queue/updates` | Blocks loopback, RFC 1918, link-local (`169.254.0.0/16`), and redirect SSRF targets without blocking clip delivery |
+| **Hybrid PostgreSQL search & 24h watchdog** | `PostgresClipQueryRepository` combines GIN `tsvector` ranking with wildcard-escaped `ILIKE` (`raw_content`, `metadata->>'title'`, `metadata->>'domain'`) plus `BYTEA` media storage (`<= 2 MB`), alongside hourly `@Scheduled` `ForgottenLinkWatchdog` single-fire `OVERDUE` alerts | Partial keywords (`"jav"` → `"Java Engineer"`) and stemmed queries match in one query, while stale `UNOPENED` links trigger overdue alerts once |
 | **Mobile share & Service Worker auth** | Installable React 19 PWA (`clipbridge-web`) registers Android Web Share Target (`POST /share-target`), storing `deviceToken` in **IndexedDB** so `public/sw.js` can upload shared text/URLs/images even before opening the UI | One-tap **Share → ClipBridge** directly from LinkedIn, Chrome, or Photos without manual copy-paste |
 
 ---
@@ -48,6 +48,12 @@ flowchart LR
     REDIS -->|"user:clips:{userId} -> /user/queue/updates"| SYNC
 ```
 
+### Why Text Uses Kafka While Screenshots Use Internal HTTP
+
+ClipBridge separates metadata event streaming from binary image transfer deliberately:
+* **Text, URLs, commands, and code snippets (`<= 100 KB`)** publish lightweight `ClipCreatedEvent` records asynchronously to Kafka (`clip.events`) while STOMP/Redis delivers the clip immediately. This keeps ingestion latency independent of database writes and Jsoup OpenGraph scraping.
+* **Screenshots (`<= 2 MB` PNG/JPEG/WebP)** stream synchronously from `device-sync-service` (`:8081`) to `clip-vault-service` (`:8082`, `POST /internal/clips/media`) **before** `:8081` broadcasts `ClipPushMessage` over STOMP. Uploading the `BYTEA` payload upfront avoids pushing multi-megabyte binary blobs through Kafka broker logs and eliminates `404` race conditions when online browsers immediately request `GET /api/v1/clips/{clipUuid}/image`. `:8081` still emits the trailing `IMAGE` `ClipCreatedEvent` to Kafka for consistent audit/event flow, and `:8082` (`ClipPersistenceService.persistIfAbsent`) checks `existsByClipUuid(clipUuid)` to skip it idempotently.
+
 ---
 
 ## Microservices & Clients Breakdown
@@ -63,17 +69,21 @@ flowchart LR
 
 ## Testing & Quality
 
-The repository includes **37 test classes (90 `@Test` methods)** across the backend microservices and standalone Java desktop agent, plus strict TypeScript compilation & Vite production bundling checks on the frontend (`H2 MODE=PostgreSQL`, Mockito, MockMvc, embedded `HttpServer`, fake `ClipboardGateway`, and `mvn package` shaded JAR verification).
+The repository includes **40 test classes (95 `@Test` methods)**: **90 fast unit / MockMvc / H2 tests** across both microservices and the desktop agent, plus **5 Docker-backed Testcontainers tests** (`@Tag("testcontainers")`, `disabledWithoutDocker = true`) verifying real **PostgreSQL 16** (Flyway + generated `tsvector` + escaped `ILIKE` + `JSONB` + `BYTEA` cascade), **Redis 7** (`OfflineQueueService` bounded FIFO + 7-day TTL + `DeviceRevocationStore`), and **Apache Kafka 3.9 KRaft** (`ClipEventsKafkaConsumer` poison-pill recovery + idempotency).
 
 <details>
-<summary><strong>Run Tests & Build Checks per Module (90 Automated Java Tests + Frontend Build)</strong></summary>
+<summary><strong>Run Tests & Build Checks per Module (95 Automated Java Tests + Frontend Build)</strong></summary>
 
 ```bash
-# Device Sync Service (38 tests across 15 classes — Auth, Pairing, STOMP, Offline Q, Ingest)
+# Device Sync Service (38 unit/H2 tests + 2 Redis/Postgres Testcontainers tests across 16 classes)
 mvn -f device-sync-service/pom.xml test
 
-# Clip Vault Service (34 tests across 13 classes — Kafka, Classifier, SSRF, Jsoup, Vault Search, Watchdog)
+# Clip Vault Service (34 unit/H2 tests + 3 Postgres/Kafka Testcontainers tests across 15 classes)
 mvn -f clip-vault-service/pom.xml test
+
+# Run only real-container integration tests (requires Docker Desktop running)
+mvn -f clip-vault-service/pom.xml test -Dgroups=testcontainers
+mvn -f device-sync-service/pom.xml test -Dgroups=testcontainers
 
 # Desktop Java 21 Tray Agent (18 tests across 9 classes — Hashing, Filter, Watcher, STOMP Codec, HTTP Client)
 mvn -f clipbridge-desktop-agent/pom.xml test
