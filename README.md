@@ -26,7 +26,14 @@ ClipBridge is a multi-user, cross-device clipboard and link-dispatch platform th
 
 ## Demo
 
-<!-- TODO: add screenshots and demo GIF here -->
+<img src="docs/images/demo.gif" alt="ClipBridge two-way clipboard sync demo: copying a Spring guide URL on Windows Desktop pushes and enriches it in ClipBridge Web, and pushing git status from Quick Dispatch copies straight to the Windows clipboard" width="100%" />
+
+*Two-way real-time sync: copying a Spring guide URL on Windows Desktop pushes and enriches it in ClipBridge Web, while pushing `git status` from Quick Dispatch triggers a tray alert and copies straight to the PC clipboard.*
+
+| Clip Vault Feed | Devices & 6-Digit Pairing |
+| :---: | :---: |
+| <img src="docs/images/vault-feed.png" alt="ClipBridge Web vault feed showing Quick Dispatch bar, search filters, and synced clips from Windows Laptop" width="440" /><br/><sub>Quick Dispatch composer, search filters, and live vault feed synced from Windows Laptop.</sub> | <img src="docs/images/devices-pairing.png" alt="ClipBridge Devices and 6-digit pairing modal showing an active pairing code and both Windows Laptop and Chrome on Windows online" width="440" /><br/><sub>Single-use 6-digit pairing code with 5-minute timer and online device presence.</sub> |
+| <img src="docs/images/desktop-tray.png" alt="ClipBridge Java 21 SystemTray menu showing Pause Sync for 5 min, Auto-Copy Incoming, and Auto-Open URLs" width="260" /><br/><sub>Java 21 SystemTray menu with 5-minute Privacy Pause, Auto-Copy, and Auto-Open URLs.</sub> | |
 
 ---
 
