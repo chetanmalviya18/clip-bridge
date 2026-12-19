@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Laptop, LogOut, Moon, Sun, X } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { DevicesModal } from './components/DevicesModal';
 import { LiveClipFeed } from './components/LiveClipFeed';
@@ -7,6 +8,7 @@ import { VaultFilters } from './components/VaultFilters';
 import { clipApi, deviceApi, setUnauthorizedHandler } from './lib/apiClient';
 import { clearAuthSession, loadAuthSession } from './lib/idbAuth';
 import { connectClipStomp, type StompConnectionState } from './lib/stompClient';
+import { getInitialTheme, toggleTheme, type ThemeMode } from './lib/theme';
 import type { AuthSession, DeviceResponse } from './types/auth';
 import type {
   ClipQueryFilters,
@@ -19,9 +21,9 @@ import type {
 const PAGE_SIZE = 20;
 
 const CONNECTION_BADGE: Record<StompConnectionState, { label: string; dot: string }> = {
-  connected: { label: 'Live Sync', dot: 'bg-emerald-400' },
-  connecting: { label: 'Connecting...', dot: 'bg-amber-400' },
-  disconnected: { label: 'Reconnecting', dot: 'bg-rose-400' },
+  connected: { label: 'Live Sync', dot: 'bg-emerald-500' },
+  connecting: { label: 'Connecting...', dot: 'bg-amber-500' },
+  disconnected: { label: 'Reconnecting', dot: 'bg-rose-500' },
 };
 
 function sortVaultClips(items: LiveClipItem[]): LiveClipItem[] {
@@ -71,6 +73,7 @@ function buildFilterParams(tab: VaultTabKey, query: string, page: number): ClipQ
 }
 
 export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
   const [session, setSession] = useState<AuthSession | null>(null);
   const [hydrating, setHydrating] = useState(true);
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -102,6 +105,11 @@ export function App() {
     return map;
   }, [devices]);
 
+  const onlineDevicesCount = useMemo(
+    () => devices.filter((d) => d.online).length,
+    [devices],
+  );
+
   const handleSignOut = useCallback(async () => {
     setDevicesOpen(false);
     setClips([]);
@@ -123,7 +131,7 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     const shared = params.get('shared');
     if (shared) {
-      if (shared === 'ok') setShareBanner('Shared item synced to your paired devices!');
+      if (shared === 'ok') setShareBanner('Shared item synced to your paired devices.');
       else if (shared === 'auth') setShareBanner('Please sign in or pair this device before sharing.');
       else setShareBanner('Could not sync shared item. Please try again.');
       params.delete('shared');
@@ -335,8 +343,8 @@ export function App() {
 
   if (hydrating) {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-slate-950 text-sm text-slate-400">
-        Loading ClipBridge session...
+      <main className="min-h-screen flex items-center justify-center text-sm text-[var(--cb-text-muted)]">
+        Loading ClipBridge workspace...
       </main>
     );
   }
@@ -348,54 +356,74 @@ export function App() {
   const badge = CONNECTION_BADGE[wsState];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-900/70 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-30 border-b border-[var(--cb-border)] bg-[var(--cb-header-bg)] backdrop-blur-md">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <img src="/icon.svg" alt="ClipBridge" className="h-8 w-8 rounded-lg" />
+            <img src="/icon.svg" alt="ClipBridge" className="h-8 w-8 rounded-lg shadow-xs" />
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-semibold text-white">ClipBridge</h1>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-300">
+                <h1 className="text-base font-bold tracking-tight">ClipBridge</h1>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--cb-border)] bg-[var(--cb-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--cb-text-muted)]">
                   <span className={`h-2 w-2 rounded-full ${badge.dot}`} />
                   {badge.label}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="hidden text-xs text-[var(--cb-text-faint)] sm:block">
                 {session.user.fullName} &bull; {session.user.email}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => toggleTheme(prev))}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+              className="cb-btn-secondary inline-flex h-9 w-9 items-center justify-center rounded-xl cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
             <button
               type="button"
               onClick={() => setDevicesOpen(true)}
-              className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+              className="cb-btn-secondary inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
             >
-              Devices &amp; Pairing
+              <Laptop className="h-3.5 w-3.5 text-[var(--cb-accent-text)]" />
+              <span>Devices</span>
+              {devices.length > 0 && (
+                <span className="rounded-full bg-[var(--cb-success-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--cb-success-text)]">
+                  {onlineDevicesCount} online
+                </span>
+              )}
             </button>
+
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
+              title="Sign Out"
+              className="cb-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--cb-text-muted)] hover:text-[var(--cb-text)] cursor-pointer"
             >
-              Sign Out
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl space-y-5 p-4 sm:p-6">
+      <main className="mx-auto max-w-4xl space-y-5 px-4 py-6 sm:px-6">
         {shareBanner && (
-          <div className="flex items-center justify-between rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--cb-accent-soft)] bg-[var(--cb-accent-soft)] px-4 py-2.5 text-xs font-medium text-[var(--cb-accent-text)]">
             <span>{shareBanner}</span>
             <button
               type="button"
               onClick={() => setShareBanner(null)}
-              className="font-semibold text-sky-300 hover:underline cursor-pointer"
+              aria-label="Dismiss notification"
+              className="rounded-md p-1 hover:bg-black/5 cursor-pointer"
             >
-              Dismiss
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
@@ -411,22 +439,32 @@ export function App() {
         />
 
         {actionError && (
-          <div className="flex items-center justify-between rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--cb-danger-border)] bg-[var(--cb-danger-soft)] px-4 py-2.5 text-xs font-medium text-[var(--cb-danger-text)]"
+          >
             <span>{actionError}</span>
             <button
               type="button"
               onClick={() => setActionError(null)}
-              className="font-semibold text-rose-300 hover:underline cursor-pointer"
+              aria-label="Dismiss error"
+              className="rounded-md p-1 hover:bg-black/5 cursor-pointer"
             >
-              Dismiss
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
 
         <div className="space-y-3">
-          <h2 className="text-sm font-semibold text-slate-300">
-            Clip Vault ({totalElements})
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--cb-text-faint)]">
+              Saved Vault
+            </h2>
+            <span className="text-xs font-medium text-[var(--cb-text-muted)]">
+              {totalElements} {totalElements === 1 ? 'item' : 'items'}
+            </span>
+          </div>
+
           <LiveClipFeed
             token={session.deviceToken}
             clips={clips}
@@ -446,7 +484,7 @@ export function App() {
                 onClick={() =>
                   void fetchVaultPage(session.deviceToken, activeTab, searchQuery, page + 1, true)
                 }
-                className="rounded-xl border border-slate-700 bg-slate-900 px-5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                className="cb-btn-secondary rounded-xl px-5 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
               >
                 {loadingMore ? 'Loading more...' : 'Load More'}
               </button>
