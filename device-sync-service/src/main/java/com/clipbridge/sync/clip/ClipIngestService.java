@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Coordinates clip validation, 5s SHA-256 deduplication, STOMP/offline fan-out, and Kafka publishing.
@@ -233,7 +235,29 @@ public class ClipIngestService {
     private void publishToKafka(Long userId, ClipCreatedEvent event) {
         try {
             String json = objectMapper.writeValueAsString(event);
-            kafkaTemplate.send(KafkaTopicConfig.CLIP_EVENTS_TOPIC, String.valueOf(userId), json);
+            CompletableFuture<SendResult<String, String>> future = kafkaTemplate.send(
+                    KafkaTopicConfig.CLIP_EVENTS_TOPIC,
+                    String.valueOf(userId),
+                    json
+            );
+            if (future != null) {
+                future.whenComplete((result, ex) -> {
+                    if (ex != null) {
+                        log.error(
+                                "Failed to publish clipUuid={} to Kafka topic={}",
+                                event.clipUuid(),
+                                KafkaTopicConfig.CLIP_EVENTS_TOPIC,
+                                ex
+                        );
+                    } else {
+                        log.debug(
+                                "Published clipUuid={} to Kafka topic={}",
+                                event.clipUuid(),
+                                KafkaTopicConfig.CLIP_EVENTS_TOPIC
+                        );
+                    }
+                });
+            }
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to serialize ClipCreatedEvent", ex);
         }

@@ -1,5 +1,9 @@
 package com.clipbridge.sync.clip;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.clipbridge.sync.clip.dto.ClipContentType;
 import com.clipbridge.sync.clip.dto.ClipPushMessage;
 import com.clipbridge.sync.clip.dto.ClipPushResponse;
@@ -22,9 +26,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -32,6 +38,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -163,5 +170,60 @@ class ClipIngestServiceTest {
         assertFalse(res.deduplicated());
         assertTrue(res.imageUrl().endsWith("/image"));
         verify(kafkaTemplate).send(eq("clip.events"), eq("42"), anyString());
+    }
+
+    @Test
+    void logsErrorWithoutClipTextAndCompletesDeliveryWhenKafkaPublishFails() {
+        RegisteredDevice laptop = RegisteredDevice.builder()
+                .deviceUuid("dev-laptop").userId(42L).deviceName("Laptop").deviceType(DeviceType.DESKTOP_AGENT).build();
+        when(valueOps.setIfAbsent(anyString(), eq("1"), eq(Duration.ofSeconds(5)))).thenReturn(true);
+        when(deviceRepository.findAllByUserIdOrderByCreatedAtDesc(42L)).thenReturn(List.of(laptop));
+        when(revocationStore.isOnline("dev-laptop")).thenReturn(true);
+        when(kafkaTemplate.send(eq("clip.events"), eq("42"), anyString()))
+                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("Broker unavailable")));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(ClipIngestService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+
+        try {
+            String sensitivePayload = "do-not-log-this-clip-body";
+            ClipPushResponse res = service.pushClip(principal, new PushClipRequest(sensitivePayload, null, null));
+
+            assertNotNull(res.clipUuid());
+            assertFalse(res.deduplicated());
+            verify(messagingTemplate).convertAndSendToUser(eq("dev-laptop"), eq("/queue/clips"), any(ClipPushMessage.class));
+
+            List<ILoggingEvent> errors = appender.list.stream()
+                    .filter(e -> e.getLevel() == Level.ERROR)
+                    .toList();
+            assertEquals(1, errors.size());
+            String message = errors.get(0).getFormattedMessage();
+            assertTrue(message.contains(res.clipUuid().toString()));
+            assertTrue(message.contains("clip.events"));
+            assertFalse(message.contains(sensitivePayload));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void handlesSuccessfulKafkaFutureNormally() {
+        RegisteredDevice laptop = RegisteredDevice.builder()
+                .deviceUuid("dev-laptop").userId(42L).deviceName("Laptop").deviceType(DeviceType.DESKTOP_AGENT).build();
+        when(valueOps.setIfAbsent(anyString(), eq("1"), eq(Duration.ofSeconds(5)))).thenReturn(true);
+        when(deviceRepository.findAllByUserIdOrderByCreatedAtDesc(42L)).thenReturn(List.of(laptop));
+        when(revocationStore.isOnline("dev-laptop")).thenReturn(true);
+
+        CompletableFuture<SendResult<String, String>> okFuture = CompletableFuture.completedFuture(null);
+        when(kafkaTemplate.send(eq("clip.events"), eq("42"), anyString())).thenReturn(okFuture);
+
+        ClipPushResponse res = service.pushClip(principal, new PushClipRequest("https://spring.io", null, null));
+
+        assertNotNull(res.clipUuid());
+        assertFalse(res.deduplicated());
+        verify(messagingTemplate).convertAndSendToUser(eq("dev-laptop"), eq("/queue/clips"), any(ClipPushMessage.class));
     }
 }
