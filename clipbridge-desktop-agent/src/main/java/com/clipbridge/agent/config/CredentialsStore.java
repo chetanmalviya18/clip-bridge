@@ -70,11 +70,25 @@ public class CredentialsStore {
     }
 
     public void clearTokenPreservingDevice(String serverUrl, String fallbackDeviceName) throws IOException {
+        clearTokenPreservingDevice(serverUrl, null, fallbackDeviceName);
+    }
+
+    public void clearTokenPreservingDevice(String serverUrl, String webUrl, String fallbackDeviceName) throws IOException {
         Optional<AgentCredentials> existing = load();
         if (existing.isPresent()) {
-            save(existing.get().withoutToken(serverUrl));
+            AgentCredentials prev = existing.get();
+            String resolvedWebUrl = (webUrl != null && !webUrl.isBlank()) ? webUrl : prev.webUrl();
+            save(prev.withoutToken(serverUrl, resolvedWebUrl));
         } else {
-            ensureDeviceUuid(serverUrl, fallbackDeviceName);
+            String uuid = ensureDeviceUuid(serverUrl, fallbackDeviceName);
+            if (webUrl != null && !webUrl.isBlank()) {
+                Optional<AgentCredentials> stub = load();
+                if (stub.isPresent()) {
+                    save(stub.get().withUrls(serverUrl, webUrl));
+                } else {
+                    save(new AgentCredentials(uuid, null, fallbackDeviceName, null, serverUrl, true, false, webUrl));
+                }
+            }
         }
     }
 

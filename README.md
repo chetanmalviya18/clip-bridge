@@ -6,7 +6,7 @@
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20JSONB-4169E1?style=flat-square&logo=postgresql)
 ![React](https://img.shields.io/badge/React%2019-TypeScript%20PWA-61DAFB?style=flat-square&logo=react)
-![Tests](https://img.shields.io/badge/Automated%20Tests-100%20Tests%20%7C%2040%20Classes-blue?style=flat-square)
+![Tests](https://img.shields.io/badge/Automated%20Tests-107%20Tests%20%7C%2043%20Classes-blue?style=flat-square)
 
 ClipBridge is a multi-user, cross-device clipboard and link-dispatch platform that syncs text, code snippets, terminal commands, URLs, and screenshots between your phone and laptop. It eliminates the clutter of messaging yourself links and snippets across devices while tracking saved links from `UNOPENED` through `ARCHIVED`. The platform combines two Spring Boot 3.5.16 microservices (`device-sync-service` and `clip-vault-service`), a standalone Java 21 SystemTray desktop agent, and a React 19 TypeScript PWA backed by PostgreSQL 16 and Redis 7. Everything is tuned to run locally within 8 GB RAM on Windows 11 with Docker Desktop.
 
@@ -167,14 +167,16 @@ cd clipbridge-web && npm install && npm run dev
 # Build executable shaded JAR
 mvn -f clipbridge-desktop-agent/pom.xml clean package
 
-# First-time run with a 6-digit pairing code generated in ClipBridge Web -> Devices & Pairing
-java -Xmx64m -jar clipbridge-desktop-agent/target/clipbridge-desktop-agent-0.1.0-SNAPSHOT.jar --pair=123456
-
-# Subsequent runs automatically reuse ~/.clipbridge/credentials.json
+# Launch GUI mode (opens a first-run pairing window when unpaired; subsequent runs reuse ~/.clipbridge/credentials.json)
 java -Xmx64m -jar clipbridge-desktop-agent/target/clipbridge-desktop-agent-0.1.0-SNAPSHOT.jar
+
+# Or pair / run headless directly from the terminal
+java -Xmx64m -jar clipbridge-desktop-agent/target/clipbridge-desktop-agent-0.1.0-SNAPSHOT.jar --pair=123456 --headless
 ```
 
-Supported CLI flags: `--server=http://localhost:8081`, `--web-url=http://localhost:5173`, `--device-name="Work Laptop"`, `--credentials=/path/to/creds.json`, `--headless`.
+* **First-run & Tray UX:** When started with a display and no saved token, a compact Swing pairing window opens with a browser button, 6-digit code box, and collapsible Advanced Server URL override. Tray controls include **Open ClipBridge in browser**, **Pair Device...**, **Sign out / unpair this PC**, **Pause Sync**, **Auto-Copy Incoming**, **Auto-Open URLs**, and **Quit**. A single-instance lock (`~/.clipbridge/agent.lock`) prevents duplicate runs.
+* **Logs & Config Precedence:** Logs rotate at `~/.clipbridge/agent.log` (never logging clip content, tokens, or pairing codes). URL precedence: CLI flags (`--server=`, `--web-url=`) > environment variables (`CLIPBRIDGE_SERVER_URL`, `CLIPBRIDGE_WEB_URL`) > saved `~/.clipbridge/credentials.json` > bundled `agent-defaults.properties`.
+* **Supported CLI flags:** `--server=http://localhost:8081`, `--web-url=http://localhost:5173`, `--pair=<6-digit-code>`, `--device-name="Work Laptop"`, `--credentials=/path/to/creds.json`, `--headless`.
 
 ### 5. Android PWA Share Target (HTTPS Tunnel)
 
@@ -256,10 +258,10 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ## Testing & Quality
 
-The repository includes **40 test classes (100 `@Test` methods)**: **96 fast unit / MockMvc / H2 tests** across both microservices and the desktop agent, plus **4 Docker-backed Testcontainers tests** (`@Tag("testcontainers")`, `disabledWithoutDocker = true`) verifying real **PostgreSQL 16** (Flyway + generated `tsvector` + escaped `ILIKE` + `JSONB` + `BYTEA` cascade) and **Redis 7** (`OfflineQueueService` bounded FIFO + 7-day TTL + `DeviceRevocationStore`).
+The repository includes **43 test classes (107 `@Test` methods)**: **103 fast unit / MockMvc / H2 tests** across both microservices and the desktop agent, plus **4 Docker-backed Testcontainers tests** (`@Tag("testcontainers")`, `disabledWithoutDocker = true`) verifying real **PostgreSQL 16** (Flyway + generated `tsvector` + escaped `ILIKE` + `JSONB` + `BYTEA` cascade) and **Redis 7** (`OfflineQueueService` bounded FIFO + 7-day TTL + `DeviceRevocationStore`).
 
 <details>
-<summary><strong>Run Tests & Build Checks per Module (100 Automated Java Tests + Frontend Build)</strong></summary>
+<summary><strong>Run Tests & Build Checks per Module (107 Automated Java Tests + Frontend Build)</strong></summary>
 
 ```bash
 # Device Sync Service (43 unit/H2 tests + 2 Redis/Postgres Testcontainers tests across 17 classes)
@@ -272,7 +274,7 @@ mvn -f clip-vault-service/pom.xml test
 mvn -f clip-vault-service/pom.xml test -Dgroups=testcontainers
 mvn -f device-sync-service/pom.xml test -Dgroups=testcontainers
 
-# Desktop Java 21 Tray Agent (18 tests across 9 classes — Hashing, Filter, Watcher, STOMP Codec, HTTP Client)
+# Desktop Java 21 Tray Agent (25 tests across 12 classes — Config Precedence, Pairing, Locking, Log Privacy, Filter, Watcher, STOMP Codec, HTTP Client)
 mvn -f clipbridge-desktop-agent/pom.xml test
 
 # Package Desktop Agent Executable Fat JAR

@@ -1,6 +1,7 @@
 package com.clipbridge.agent.desktop;
 
 import com.clipbridge.agent.config.AgentConfig;
+import com.clipbridge.agent.pairing.PairingResult;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.swing.JOptionPane;
@@ -21,7 +22,7 @@ import java.awt.image.BufferedImage;
 import java.util.function.Consumer;
 
 /**
- * Manages the OS SystemTray icon, menu controls, and non-blocking notifications with headless fallback.
+ * Manages the OS SystemTray icon, menu controls, pairing window lifecycle, and non-blocking notifications.
  */
 @Slf4j
 public class TrayController {
@@ -32,7 +33,7 @@ public class TrayController {
         void onToggleAutoCopy(boolean autoCopy);
         void onToggleAutoOpen(boolean autoOpen);
         void onOpenWebVault();
-        void onPairWithCode(String code, Consumer<String> feedbackCallback);
+        void onPairWithCode(String serverUrl, String code, Consumer<PairingResult> resultCallback);
         void onUnpair();
         void onExit();
     }
@@ -47,10 +48,13 @@ public class TrayController {
     private CheckboxMenuItem autoCopyItem;
     private CheckboxMenuItem autoOpenItem;
     private MenuItem unpairItem;
+    private PairingWindow pairingWindow;
+    private volatile String currentServerUrl;
 
     public TrayController(AgentConfig config, Actions actions) {
         this.config = config;
         this.actions = actions;
+        this.currentServerUrl = config.serverUrl();
     }
 
     public boolean initialize() {
@@ -69,6 +73,43 @@ public class TrayController {
             log.warn("Could not install SystemTray icon ({}); continuing headless", ex.getMessage());
             trayIcon = null;
             return false;
+        }
+    }
+
+    public void showPairingWindow(String serverUrl) {
+        if (config.headless() || GraphicsEnvironment.isHeadless()) {
+            return;
+        }
+        if (serverUrl != null && !serverUrl.isBlank()) {
+            this.currentServerUrl = serverUrl;
+        }
+        getOrCreatePairingWindow().show(this.currentServerUrl);
+    }
+
+    public void closePairingWindow() {
+        if (pairingWindow != null) {
+            pairingWindow.close();
+        }
+    }
+
+    public static void showAlreadyRunningNotice(boolean headless) {
+        if (headless || GraphicsEnvironment.isHeadless()) {
+            return;
+        }
+        Runnable dialogTask = () -> JOptionPane.showMessageDialog(
+                null,
+                "ClipBridge is already running in the system tray.",
+                "ClipBridge",
+                JOptionPane.INFORMATION_MESSAGE
+        );
+        try {
+            if (SwingUtilities.isEventDispatchThread()) {
+                dialogTask.run();
+            } else {
+                SwingUtilities.invokeAndWait(dialogTask);
+            }
+        } catch (Exception ex) {
+            log.debug("Could not show already-running dialog: {}", ex.getMessage());
         }
     }
 
@@ -138,11 +179,22 @@ public class TrayController {
     }
 
     public void dispose() {
+        closePairingWindow();
         TrayIcon icon = trayIcon;
         trayIcon = null;
         if (icon != null && !GraphicsEnvironment.isHeadless() && SystemTray.isSupported()) {
             EventQueue.invokeLater(() -> SystemTray.getSystemTray().remove(icon));
         }
+    }
+
+    private synchronized PairingWindow getOrCreatePairingWindow() {
+        if (pairingWindow == null) {
+            pairingWindow = new PairingWindow(
+                    actions::onOpenWebVault,
+                    actions::onPairWithCode
+            );
+        }
+        return pairingWindow;
     }
 
     private PopupMenu buildPopupMenu() {
@@ -163,16 +215,16 @@ public class TrayController {
         autoOpenItem = new CheckboxMenuItem("Auto-Open URLs", false);
         autoOpenItem.addItemListener(e -> actions.onToggleAutoOpen(autoOpenItem.getState()));
 
-        MenuItem openWebItem = new MenuItem("Open Web Vault");
+        MenuItem openWebItem = new MenuItem("Open ClipBridge in browser");
         openWebItem.addActionListener(e -> actions.onOpenWebVault());
 
         MenuItem pairItem = new MenuItem("Pair Device...");
-        pairItem.addActionListener(e -> promptPairingDialog());
+        pairItem.addActionListener(e -> showPairingWindow(currentServerUrl));
 
-        unpairItem = new MenuItem("Unpair / Sign Out");
+        unpairItem = new MenuItem("Sign out / unpair this PC");
         unpairItem.addActionListener(e -> actions.onUnpair());
 
-        MenuItem exitItem = new MenuItem("Exit");
+        MenuItem exitItem = new MenuItem("Quit");
         exitItem.addActionListener(e -> actions.onExit());
 
         menu.add(statusItem);
@@ -189,40 +241,6 @@ public class TrayController {
         menu.add(exitItem);
 
         return menu;
-    }
-
-    private void promptPairingDialog() {
-        SwingUtilities.invokeLater(() -> {
-            String raw = JOptionPane.showInputDialog(
-                    null,
-                    "Enter the 6-digit pairing code shown in ClipBridge Web:",
-                    "Pair ClipBridge Desktop",
-                    JOptionPane.PLAIN_MESSAGE
-            );
-            if (raw == null) {
-                return;
-            }
-            String code = raw.trim();
-            if (!code.matches("^\\d{6}$")) {
-                JOptionPane.showMessageDialog(
-                        null,
-                        "Pairing code must be exactly 6 digits.",
-                        "Invalid Code",
-                        JOptionPane.WARNING_MESSAGE
-                );
-                return;
-            }
-            actions.onPairWithCode(code, err -> {
-                if (err != null) {
-                    SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
-                            null,
-                            err,
-                            "Pairing Failed",
-                            JOptionPane.ERROR_MESSAGE
-                    ));
-                }
-            });
-        });
     }
 
     public static BufferedImage createTrayBadgeIcon() {
