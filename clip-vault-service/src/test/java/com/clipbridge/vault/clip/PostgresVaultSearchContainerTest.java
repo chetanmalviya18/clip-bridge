@@ -30,7 +30,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Verifies real PostgreSQL 16 Flyway schema, generated tsvector + escaped ILIKE search, JSONB, and cascade delete.
  */
 @SpringBootTest(properties = {
-        "spring.kafka.listener.auto-startup=false",
         "spring.flyway.enabled=true"
 })
 @ActiveProfiles("tc")

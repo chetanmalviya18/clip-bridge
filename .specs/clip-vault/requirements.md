@@ -8,7 +8,7 @@
 
 ## 1. Goal & Scope
 
-Implement **durable clip persistence from Kafka `clip.events`**, **deterministic classification & auto-tagging**, **SSRF-safe async Jsoup URL enrichment**, **hybrid PostgreSQL search & lifecycle APIs**, **hourly 24-hour forgotten-link watchdog**, and the **full persistent Vault Dashboard** in `clipbridge-web`.
+Implement **durable clip persistence from internal HTTP events (`/internal/clips/events`)**, **deterministic classification & auto-tagging**, **SSRF-safe async Jsoup URL enrichment**, **hybrid PostgreSQL search & lifecycle APIs**, **hourly 24-hour forgotten-link watchdog**, and the **full persistent Vault Dashboard** in `clipbridge-web`.
 
 Out of scope for this feature (covered in the next feature spec):
 * `clipbridge-desktop-agent` standalone Java 21 SystemTray daemon & 350ms clipboard watcher (`.specs/desktop-agent/`)
@@ -17,16 +17,16 @@ Out of scope for this feature (covered in the next feature spec):
 
 ## 2. Functional Requirements
 
-### FR-1: Resilient Kafka Consumer & Classification (`clip-vault-service :8082`)
-* **FR-1.1 (Kafka Listener & Error Handling):** Consume JSON `ClipCreatedEvent` messages from Kafka topic `clip.events` (`group-id: clip-vault-group`). Configure `DefaultErrorHandler` with `FixedBackOff(1000L, 2L)` (2 short retries before logging and skipping poison-pill payloads so the partition never stalls).
-* **FR-1.2 (Idempotent Persistence):** Persist `clip_items` in `clipbridge_vault` idempotently (skipping gracefully if `clip_uuid` already exists, such as `IMAGE` clips saved via `/internal/clips/media` or redelivered Kafka messages).
+### FR-1: Internal Event Ingestion & Classification (`clip-vault-service :8082`)
+* **FR-1.1 (Internal HTTP Event Endpoint):** Expose `POST /internal/clips/events` protected by `X-Internal-Secret` (`InternalSecretFilter`), accepting JSON `ClipCreatedEvent` payloads from `device-sync-service` and returning `202 Accepted` without waiting for enrichment.
+* **FR-1.2 (Idempotent Persistence):** Persist `clip_items` in `clipbridge_vault` idempotently (skipping gracefully if `clip_uuid` already exists on retried requests).
 * **FR-1.3 (Classification & Auto-Tagging):**
   * Classify text clips deterministically into `URL`, `COMMAND`, `CODE`, or `TEXT` (preserving `IMAGE` for uploaded screenshots).
   * Populate initial polymorphic `JSONB` `metadata`: `domain` + `tags` (e.g., `"Job"` for `linkedin.com/jobs`, `indeed.com`, `naukri.com`, `greenhouse.io`, `lever.co`, `wellfound.com`) for `URL`, `lineCount` / `language` hint for `CODE`/`COMMAND`.
 
 **Acceptance Criteria:**
-1. Publishing a `ClipCreatedEvent` to `clip.events` inserts one row in `clip_items`; re-delivering the same `clipUuid` does not create duplicates or throw unhandled errors.
-2. A malformed JSON payload is retried twice and skipped without halting subsequent events.
+1. Posting a valid `ClipCreatedEvent` to `/internal/clips/events` inserts one row in `clip_items`; re-posting the same `clipUuid` does not create duplicates or throw unhandled errors.
+2. Missing or invalid `X-Internal-Secret` headers are rejected with `401 Unauthorized`.
 
 ---
 

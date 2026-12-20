@@ -1,4 +1,4 @@
-package com.clipbridge.vault.kafka.dto;
+package com.clipbridge.vault.clip.dto;
 
 import com.clipbridge.vault.clip.ClipContentType;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Event payload consumed from Kafka topic clip.events emitted by device-sync-service.
+ * Event payload received on /internal/clips/events from device-sync-service.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ClipCreatedEvent(

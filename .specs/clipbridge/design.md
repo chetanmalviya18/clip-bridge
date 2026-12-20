@@ -8,30 +8,31 @@
 
 ## 1. High-Level Architecture & Service Boundaries
 
-ClipBridge uses a **2-microservice backend**, **3-container infrastructure**, and **2 client applications** tailored to an 8 GB RAM Windows (WSL2) development machine.
+ClipBridge uses a **2-microservice backend**, **2-container infrastructure**, and **2 client applications** tailored to an 8 GB RAM Windows (WSL2) development machine.
 
 ```text
 [Android PWA (Share Target)] ──(HTTPS via Tunnel -> Vite :5173)──┐
 [Desktop Java OS Agent]      ──(REST Push + STOMP WS)────────────┼──> [device-sync-service :8081]
 [React Web Dashboard]        ──(REST + STOMP WS)─────────────────┘      │     │            │
                                                                         │     │            │ (Internal RestClient:
-                                                                (ACID)  │     │ (Pub/Sub,  │  ≤2MB Screenshot)
-                                                                        ▼     │  Presence, ▼
-                                                          [Postgres DB:       │  Revoked, [clip-vault-service :8082]
-                                                           clipbridge_devices]│  Offline Q)  │          │
-                                                                              ▼              │          │
-                                                                          [Redis 7] <────────┘          ▼
-                                                                              ▲               [Postgres DB:
-                                                                              │                clipbridge_vault]
-                                                            (Kafka: clip.events)              (JSONB + tsvector +
-                                                                              └──────────────► BYTEA attachments)
+                                                                (ACID)  │     │ (Pub/Sub,  │  ≤2MB Screenshot +
+                                                                        ▼     │  Presence, │  Async Events)
+                                                          [Postgres DB:       │  Revoked,  ▼
+                                                           clipbridge_devices]│  Offline Q)[clip-vault-service :8082]
+                                                                              ▼                       │
+                                                                          [Redis 7] <─────────────────┤
+                                                                                                      ▼
+                                                                                             [Postgres DB:
+                                                                                              clipbridge_vault]
+                                                                                             (JSONB + tsvector +
+                                                                                              BYTEA attachments)
 ```
 
 ### Key Design Guarantees
 1. **Single Postgres Container, Strict Service Isolation:** `postgres:16-alpine` hosts two separate databases initialized via `postgres-init/01-init-databases.sql`:
    * `clipbridge_devices` (owned exclusively by `device-sync-service :8081`)
    * `clipbridge_vault` (owned exclusively by `clip-vault-service :8082`)
-2. **No Binary Blobs in Kafka or Redis:** Screenshots (`≤ 2 MB`) uploaded to `POST /api/v1/clips/upload` (`:8081`) are persisted synchronously to `:8082` via internal `RestClient` (`POST /internal/clips/media`) inside an atomic transaction creating both `clip_items` (`IMAGE`) and `clip_attachments` (`BYTEA` with `ON DELETE CASCADE`). `:8081` then publishes only lightweight metadata (`imageUrl`, `mimeType`, `sizeBytes`) to STOMP and Kafka `clip.events` (where `:8082`'s consumer performs `ON CONFLICT (clip_uuid) DO NOTHING` for idempotency).
+2. **Synchronous Media Pre-Storage & Async Event Persistence:** Screenshots (`≤ 2 MB`) uploaded to `POST /api/v1/clips/upload` (`:8081`) are persisted synchronously to `:8082` via internal `RestClient` (`POST /internal/clips/media`) inside an atomic transaction creating both `clip_items` (`IMAGE`) and `clip_attachments` (`BYTEA` with `ON DELETE CASCADE`) **before** STOMP broadcast (with no trailing event call). Text/URL/Code/Command clips dispatch live over STOMP/offline queue first, then post `ClipCreatedEvent` asynchronously on a Virtual Thread to `POST /internal/clips/events` (2 retries @ 1s).
 3. **Closed Live-Update Loop (`8082 → Redis Pub/Sub → 8081 → STOMP`):** `clip-vault-service` (`:8082`) publishes `ClipUpdateEvent` JSON messages to Redis channel `user:clips:{userId}` whenever URL enrichment completes, status/pin changes, 24h watchdog flags an item overdue, or a clip is deleted. `device-sync-service` (`:8081`) subscribes via `RedisMessageListenerContainer` and forwards updates to `/user/queue/updates`.
 4. **Tunnel-Ready Vite Proxy:** `clipbridge-web` configures `server.allowedHosts: true` in `vite.config.ts` (required when accessed through Cloudflare Tunnel / ngrok) and proxies REST + WebSocket traffic cleanly across `:8081` and `:8082`.
 
@@ -143,8 +144,8 @@ CREATE TABLE clip_attachments (
 | `offline:queue:{deviceUuid}` | List of JSON | `604800s` (7d) | Capped to latest `100` items via `LTRIM -100 -1`; drained on STOMP connect |
 | `user:clips:{userId}` | Pub/Sub JSON | N/A | Live bridge between `:8081` & `:8082` |
 
-### 4.2 Kafka Topic & Payloads (`clip.events`)
-* **Topic:** `clip.events` (`partitions = 1`, `replicationFactor = 1`, message key = `String.valueOf(userId)`).
+### 4.2 Internal HTTP Event Contract (`POST /internal/clips/events`)
+* **Transport:** Asynchronous Virtual Thread `RestClient` call from `:8081` to `:8082/internal/clips/events` with `X-Internal-Secret` header.
 * **`ClipCreatedEvent` DTO:**
 ```json
 {
@@ -163,7 +164,7 @@ CREATE TABLE clip_attachments (
   "createdAt": "2026-12-16T13:05:00Z"
 }
 ```
-* **Consumer Resilience (`:8082`):** `DefaultErrorHandler` configured with `FixedBackOff(1000L, 2L)` (2 retries, 1s apart) before logging and skipping poison-pill records.
+* **Retry & Idempotency:** `:8081` retries transient failures up to 2 times with a 1-second pause and logs `clipUuid` + endpoint at `ERROR` on exhaustion; `:8082` enforces idempotency via `existsByClipUuid`.
 
 ### 4.3 STOMP Destinations & `ClipUpdateEvent`
 * **Endpoint:** `/ws-clip` (`Authorization: Bearer <token>` on STOMP `CONNECT`).
@@ -207,6 +208,7 @@ CREATE TABLE clip_attachments (
 * `PATCH /api/v1/clips/{clipUuid}/pin` *(JWT)* → `{ pinned }` → `200 ClipResponse` + Redis Pub/Sub `PIN_UPDATED`
 * `DELETE /api/v1/clips/{clipUuid}` *(JWT)* → `204` + Redis Pub/Sub `DELETED`
 * `POST /internal/clips/media` *(Internal `X-Internal-Secret`)* → stores `IMAGE` `clip_items` + `clip_attachments` atomically.
+* `POST /internal/clips/events` *(Internal `X-Internal-Secret`)* → persists text/URL/code/command `ClipCreatedEvent` idempotently (`202 Accepted`) and triggers async URL enrichment.
 
 ### 5.3 Vite Dev Proxy (`clipbridge-web/vite.config.ts`)
 * `/api/v1/auth`, `/api/v1/devices`, `/api/v1/clips/push`, `/api/v1/clips/upload` → `http://localhost:8081`
@@ -283,43 +285,14 @@ services:
         limits:
           memory: 128M
 
-  kafka:
-    image: apache/kafka:3.9.0
-    container_name: clipbridge-kafka
-    environment:
-      CLUSTER_ID: "Mk3OEYBSD34-W1W34wXR7A"
-      KAFKA_NODE_ID: 1
-      KAFKA_PROCESS_ROLES: "broker,controller"
-      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@localhost:9093"
-      KAFKA_LISTENERS: "PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093"
-      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://localhost:9092"
-      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
-      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_NUM_PARTITIONS: 1
-      KAFKA_HEAP_OPTS: "-Xmx384M -Xms256M"
-    ports:
-      - "127.0.0.1:9092:9092"
-    volumes:
-      - kafka_data:/tmp/kraft-combined-logs
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-
 volumes:
   postgres_data:
-  kafka_data:
 ```
 
 ---
 
 ## 8. Verification Strategy
-* **Infra:** `docker compose config` validates syntax; `docker compose up -d` starts all 3 containers cleanly within ~900 MB total.
+* **Infra:** `docker compose config` validates syntax; `docker compose up -d` starts both containers cleanly within ~384 MB total.
 * **Backend (`:8081` & `:8082`):** JUnit 5 + Mockito unit tests covering JWT revocation filter, pairing rate-limiting, deduplication, `ClipClassifier`, `SsrfValidator`, and watchdog marking; `mvn test` must pass per service.
 * **Desktop Agent:** JUnit 5 tests for SHA-256 anti-loop hash tracking, STOMP frame encode/decode, and size guard; `mvn test` passes.
 * **Web PWA:** `npm run build` (`tsc` + `vite build`) passes with zero TypeScript errors and valid PWA `manifest.json` + `sw.js`.

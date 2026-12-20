@@ -9,10 +9,10 @@
 ## 1. Architecture & Event Flow
 
 ```text
-[Kafka: clip.events]
+[device-sync-service: VaultEventClient] ──(POST /internal/clips/events, X-Internal-Secret, 2 retries @ 1s)
         │
         ▼
-[ClipEventsKafkaConsumer (:8082)]  ──(DefaultErrorHandler: 2 retries @ 1s)
+[InternalEventController (:8082)]
         │
         ▼
 [ClipPersistenceService]  ──(Idempotent INSERT + ClipClassifier -> Postgres clip_items)
@@ -37,10 +37,8 @@
 
 ## 2. Backend Module Design (`clip-vault-service :8082`)
 
-### 2.1 Kafka Consumer & Classification (`com.clipbridge.vault.kafka` & `clip/`)
-* `KafkaConsumerConfig`:
-  * Declares `@Bean DefaultErrorHandler kafkaErrorHandler()` using `new FixedBackOff(1000L, 2L)` so malformed or transient failing records retry twice before logging and skipping.
-* `ClipCreatedEvent` DTO (matching `:8081` JSON schema without coupling class names—deserialized via `ObjectMapper` from `String` payload).
+### 2.1 Internal Event Ingestion & Classification (`com.clipbridge.vault.clip`)
+* `ClipCreatedEvent` DTO (`clip/dto/` matching `:8081` JSON schema).
 * `ClipClassifier` (`@Component`):
   * Pure deterministic classifier returning `ClassifiedClip(ClipContentType contentType, Map<String, Object> initialMetadata)`:
     * `URL`: extracts `domain` (`URI.getHost()`, stripping `www.`), adds `"Job"` tag if domain/path matches `linkedin.com/jobs`, `indeed.`, `naukri.com`, `greenhouse.io`, `lever.co`, `wellfound.com`.
@@ -48,10 +46,10 @@
     * `CODE`: detects multi-line code (`lineCount`, basic language hint `java` / `python` / `sql` / `typescript` / `code`).
     * `TEXT`: fallback.
 * `ClipPersistenceService`:
-  * `persistIfAbsent(ClipCreatedEvent event)` (`@Transactional`): checks `existsByClipUuid(event.clipUuid())` (handles `IMAGE` items already persisted via `/internal/clips/media` and Kafka duplicates), builds & saves `ClipItem`, returns `Optional<ClipItem>`.
-* `ClipEventsKafkaConsumer`:
-  * `@KafkaListener(topics = "clip.events", groupId = "${spring.kafka.consumer.group-id:clip-vault-group}")`
-  * Calls `clipPersistenceService.persistIfAbsent(event)` **outside** `@Async` so the DB transaction commits before triggering `urlEnrichmentService.enrichAsync(...)` when `contentType == URL`.
+  * `persistIfAbsent(ClipCreatedEvent event)` (`@Transactional`): checks `existsByClipUuid(event.clipUuid())` (prevents duplicate inserts on retried event deliveries), builds & saves `ClipItem`, returns `Optional<ClipItem>`.
+* `InternalEventController`:
+  * `@PostMapping("/internal/clips/events")` (protected by `InternalSecretFilter` `X-Internal-Secret`)
+  * Calls `clipPersistenceService.persistIfAbsent(event)` **outside** `@Async` so the DB transaction commits before triggering `urlEnrichmentService.enrichAsync(...)` when `contentType == URL`, returning `202 Accepted` immediately.
 
 ### 2.2 SSRF-Safe Jsoup Enrichment (`com.clipbridge.vault.enrichment`)
 * `SsrfValidator`:

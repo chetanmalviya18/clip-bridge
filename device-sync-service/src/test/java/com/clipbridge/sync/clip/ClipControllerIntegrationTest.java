@@ -16,7 +16,6 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -57,7 +56,7 @@ class ClipControllerIntegrationTest {
     private StringRedisTemplate redisTemplate;
 
     @MockitoBean
-    private KafkaTemplate<String, String> kafkaTemplate;
+    private VaultEventClient vaultEventClient;
 
     @MockitoBean
     private VaultMediaClient vaultMediaClient;

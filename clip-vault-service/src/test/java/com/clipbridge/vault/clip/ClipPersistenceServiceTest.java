@@ -1,6 +1,6 @@
 package com.clipbridge.vault.clip;
 
-import com.clipbridge.vault.kafka.dto.ClipCreatedEvent;
+import com.clipbridge.vault.clip.dto.ClipCreatedEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
