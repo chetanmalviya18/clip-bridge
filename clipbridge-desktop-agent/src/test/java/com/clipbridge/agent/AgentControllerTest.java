@@ -10,6 +10,7 @@ import com.clipbridge.agent.config.AgentCredentials;
 import com.clipbridge.agent.config.CredentialsStore;
 import com.clipbridge.agent.desktop.BrowserOpener;
 import com.clipbridge.agent.desktop.TrayController;
+import com.clipbridge.agent.pairing.PairingResult;
 import com.clipbridge.agent.ws.StompWebSocketClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -113,7 +114,7 @@ class AgentControllerTest {
         @Override public void onToggleAutoCopy(boolean autoCopy) {}
         @Override public void onToggleAutoOpen(boolean autoOpen) {}
         @Override public void onOpenWebVault() {}
-        @Override public void onPairWithCode(String code, java.util.function.Consumer<String> cb) {}
+        @Override public void onPairWithCode(String serverUrl, String code, java.util.function.Consumer<PairingResult> cb) {}
         @Override public void onUnpair() {}
         @Override public void onExit() {}
     }

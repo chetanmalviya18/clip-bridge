@@ -4,7 +4,6 @@ import com.clipbridge.agent.client.ApiClientException;
 import com.clipbridge.agent.client.SyncApiClient;
 import com.clipbridge.agent.client.dto.ClipPushMessage;
 import com.clipbridge.agent.client.dto.DeviceResponse;
-import com.clipbridge.agent.client.dto.DeviceTokenResponse;
 import com.clipbridge.agent.clipboard.ClipboardGateway;
 import com.clipbridge.agent.clipboard.ClipboardWatcher;
 import com.clipbridge.agent.clipboard.SystemClipboardGateway;
@@ -13,9 +12,12 @@ import com.clipbridge.agent.config.AgentCredentials;
 import com.clipbridge.agent.config.CredentialsStore;
 import com.clipbridge.agent.desktop.BrowserOpener;
 import com.clipbridge.agent.desktop.TrayController;
+import com.clipbridge.agent.pairing.PairingResult;
+import com.clipbridge.agent.pairing.PairingService;
 import com.clipbridge.agent.ws.StompWebSocketClient;
 import lombok.extern.slf4j.Slf4j;
 
+import java.awt.GraphicsEnvironment;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -36,6 +38,7 @@ public class AgentController implements TrayController.Actions {
     private final AgentConfig config;
     private final CredentialsStore credentialsStore;
     private final SyncApiClient apiClient;
+    private final PairingService pairingService;
     private final BrowserOpener browserOpener;
     private final TrayController trayController;
     private final ClipboardWatcher clipboardWatcher;
@@ -44,11 +47,14 @@ public class AgentController implements TrayController.Actions {
     private final CountDownLatch shutdownLatch = new CountDownLatch(1);
     private final AtomicBoolean wsConnected = new AtomicBoolean(false);
     private volatile AgentCredentials currentCredentials;
+    private volatile String currentServerUrl;
 
     public AgentController(AgentConfig config) {
         this.config = config;
+        this.currentServerUrl = config.serverUrl();
         this.credentialsStore = new CredentialsStore(config.credentialsPath());
         this.apiClient = new SyncApiClient();
+        this.pairingService = new PairingService(this.apiClient, this.credentialsStore);
         this.browserOpener = new BrowserOpener();
         this.trayController = new TrayController(config, this);
         ClipboardGateway clipboardGateway = new SystemClipboardGateway();
@@ -80,33 +86,42 @@ public class AgentController implements TrayController.Actions {
             StompWebSocketClient stompClient
     ) {
         this.config = config;
+        this.currentServerUrl = config.serverUrl();
         this.credentialsStore = credentialsStore;
         this.apiClient = apiClient;
+        this.pairingService = new PairingService(apiClient, credentialsStore);
         this.browserOpener = browserOpener;
         this.trayController = trayController;
         this.clipboardWatcher = clipboardWatcher;
         this.stompClient = stompClient;
     }
 
-    public void start() throws IOException, InterruptedException {
-        String deviceUuid = credentialsStore.ensureDeviceUuid(config.serverUrl(), config.deviceName());
+    public void start() throws IOException {
+        String deviceUuid = credentialsStore.ensureDeviceUuid(currentServerUrl, config.deviceName());
         AgentCredentials loaded = credentialsStore.load()
-                .orElse(new AgentCredentials(deviceUuid, null, config.deviceName(), null, config.serverUrl(), true, false));
-        currentCredentials = loaded.withServerUrl(config.serverUrl());
+                .orElse(new AgentCredentials(
+                        deviceUuid, null, config.deviceName(), null, currentServerUrl, true, false, config.webUrl()
+                ));
+        currentCredentials = loaded.withUrls(currentServerUrl, config.webUrl());
 
         boolean trayInstalled = trayController.initialize();
         refreshTrayState();
 
+        boolean guiAvailable = !config.headless() && !GraphicsEnvironment.isHeadless();
         if (config.pairingCode() != null && !config.pairingCode().isBlank()) {
             pairSynchronously(config.pairingCode().trim());
-        } else if (!currentCredentials.isPaired() && !trayInstalled) {
-            promptCliPairingIfAvailable();
+        } else if (!currentCredentials.isPaired()) {
+            if (guiAvailable) {
+                trayController.showPairingWindow(currentServerUrl);
+            } else if (!trayInstalled) {
+                promptCliPairingIfAvailable();
+            }
         }
 
         if (currentCredentials != null && currentCredentials.isPaired()) {
             activatePairedSync();
         } else {
-            log.info("Desktop agent awaiting pairing (use Tray -> Pair Device... or --pair=<6-digit-code>)");
+            log.info("Desktop agent awaiting pairing (use pairing window, Tray -> Pair Device..., or --pair=<6-digit-code>)");
         }
     }
 
@@ -194,20 +209,23 @@ public class AgentController implements TrayController.Actions {
     }
 
     @Override
-    public void onPairWithCode(String code, Consumer<String> feedbackCallback) {
+    public void onPairWithCode(String serverUrl, String code, Consumer<PairingResult> resultCallback) {
         Thread.startVirtualThread(() -> {
-            try {
-                pairSynchronously(code);
+            String targetServer = (serverUrl != null && !serverUrl.isBlank())
+                    ? AgentConfig.trimTrailingSlash(serverUrl)
+                    : currentServerUrl;
+            PairingResult result = pairingService.pair(targetServer, config.webUrl(), code, config.deviceName());
+            if (result instanceof PairingResult.Success success) {
+                currentServerUrl = success.credentials().serverUrl();
+                currentCredentials = success.credentials();
                 activatePairedSync();
-                trayController.notifyInfo("Device Paired", "Connected as " + currentCredentials.deviceName());
-                if (feedbackCallback != null) {
-                    feedbackCallback.accept(null);
-                }
-            } catch (Exception ex) {
-                log.warn("Device pairing failed: {}", ex.getMessage());
-                if (feedbackCallback != null) {
-                    feedbackCallback.accept(ex.getMessage());
-                }
+                trayController.notifyInfo(
+                        "ClipBridge is running",
+                        "Connected as " + currentCredentials.deviceName()
+                );
+            }
+            if (resultCallback != null) {
+                resultCallback.accept(result);
             }
         });
     }
@@ -218,14 +236,19 @@ public class AgentController implements TrayController.Actions {
         stompClient.stop();
         wsConnected.set(false);
         try {
-            credentialsStore.clearTokenPreservingDevice(config.serverUrl(), config.deviceName());
+            credentialsStore.clearTokenPreservingDevice(currentServerUrl, config.webUrl(), config.deviceName());
             currentCredentials = credentialsStore.load().orElse(null);
         } catch (IOException ex) {
             log.warn("Failed clearing credentials file: {}", ex.getMessage());
-            currentCredentials = currentCredentials != null ? currentCredentials.withoutToken(config.serverUrl()) : null;
+            currentCredentials = currentCredentials != null
+                    ? currentCredentials.withoutToken(currentServerUrl, config.webUrl())
+                    : null;
         }
         refreshTrayState();
         trayController.notifyInfo("Unpaired", "Desktop agent disconnected from ClipBridge.");
+        if (!config.headless() && !GraphicsEnvironment.isHeadless()) {
+            trayController.showPairingWindow(currentServerUrl);
+        }
     }
 
     @Override
@@ -234,27 +257,16 @@ public class AgentController implements TrayController.Actions {
         System.exit(0);
     }
 
-    private void pairSynchronously(String code) throws IOException, InterruptedException {
-        String deviceUuid = credentialsStore.ensureDeviceUuid(config.serverUrl(), config.deviceName());
-        DeviceTokenResponse response = apiClient.pairDevice(
-                config.serverUrl(),
-                code,
-                config.deviceName(),
-                deviceUuid
-        );
-        AgentCredentials paired = new AgentCredentials(
-                response.deviceUuid(),
-                response.deviceToken(),
-                response.deviceName(),
-                response.userId(),
-                config.serverUrl(),
-                true,
-                false
-        );
-        credentialsStore.save(paired);
-        currentCredentials = paired;
-        refreshTrayState();
-        log.info("Paired desktop agent deviceUuid={} userId={}", paired.deviceUuid(), paired.userId());
+    private void pairSynchronously(String code) {
+        PairingResult result = pairingService.pair(currentServerUrl, config.webUrl(), code, config.deviceName());
+        switch (result) {
+            case PairingResult.Success success -> {
+                currentServerUrl = success.credentials().serverUrl();
+                currentCredentials = success.credentials();
+                refreshTrayState();
+            }
+            case PairingResult.Failure failure -> throw new IllegalStateException(failure.message());
+        }
     }
 
     private void activatePairedSync() {
