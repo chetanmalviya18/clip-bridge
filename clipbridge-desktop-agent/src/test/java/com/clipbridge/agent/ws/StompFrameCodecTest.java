@@ -50,6 +50,9 @@ class StompFrameCodecTest {
     @Test
     void convertsHttpAndHttpsServerUrlsToWebSocketUris() {
         assertEquals(URI.create("ws://localhost:8081/ws-clip"), StompWebSocketClient.toWebSocketUri("http://localhost:8081"));
+        assertEquals(URI.create("ws://api.example.com:8080/ws-clip"), StompWebSocketClient.toWebSocketUri("http://api.example.com:8080"));
         assertEquals(URI.create("wss://sync.clipbridge.dev/ws-clip"), StompWebSocketClient.toWebSocketUri("https://sync.clipbridge.dev"));
+        assertEquals(URI.create("wss://api.example.com/ws-clip"), StompWebSocketClient.toWebSocketUri("https://api.example.com"));
+        assertEquals(URI.create("wss://api.example.com:8443/ws-clip"), StompWebSocketClient.toWebSocketUri("https://api.example.com:8443"));
     }
 }

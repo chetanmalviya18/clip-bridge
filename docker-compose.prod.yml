@@ -1,0 +1,132 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: clipbridge-prod-postgres
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=30"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DEVICES_DB:-clipbridge_devices}
+      POSTGRES_USER: ${POSTGRES_USER:-clipbridge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-clipbridge} -d ${POSTGRES_DEVICES_DB:-clipbridge_devices}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  redis:
+    image: redis:7-alpine
+    container_name: clipbridge-prod-redis
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+
+  device-sync-service:
+    build:
+      context: ./device-sync-service
+    container_name: clipbridge-prod-sync
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DEVICES_DB:-clipbridge_devices}
+      POSTGRES_USER: ${POSTGRES_USER:-clipbridge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CLIPBRIDGE_VAULT_URL: http://clip-vault-service:8082
+      CLIPBRIDGE_JWT_SECRET: ${CLIPBRIDGE_JWT_SECRET:?CLIPBRIDGE_JWT_SECRET must be set}
+      CLIPBRIDGE_INTERNAL_SECRET: ${CLIPBRIDGE_INTERNAL_SECRET:?CLIPBRIDGE_INTERNAL_SECRET must be set}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS must be set}
+      JAVA_TOOL_OPTIONS: -Xmx256m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  clip-vault-service:
+    build:
+      context: ./clip-vault-service
+    container_name: clipbridge-prod-vault
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_VAULT_DB:-clipbridge_vault}
+      POSTGRES_USER: ${POSTGRES_USER:-clipbridge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CLIPBRIDGE_JWT_SECRET: ${CLIPBRIDGE_JWT_SECRET:?CLIPBRIDGE_JWT_SECRET must be set}
+      CLIPBRIDGE_INTERNAL_SECRET: ${CLIPBRIDGE_INTERNAL_SECRET:?CLIPBRIDGE_INTERNAL_SECRET must be set}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS must be set}
+      JAVA_TOOL_OPTIONS: -Xmx256m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: clipbridge-prod-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS must be set}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      device-sync-service:
+        condition: service_healthy
+      clip-vault-service:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 32M
+
+volumes:
+  postgres_prod_data:
+  caddy_data:
+  caddy_config:

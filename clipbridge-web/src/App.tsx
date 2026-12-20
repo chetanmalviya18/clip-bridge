@@ -6,7 +6,7 @@ import { LiveClipFeed } from './components/LiveClipFeed';
 import { QuickSendBar } from './components/QuickSendBar';
 import { VaultFilters } from './components/VaultFilters';
 import { clipApi, deviceApi, setUnauthorizedHandler } from './lib/apiClient';
-import { clearAuthSession, loadAuthSession } from './lib/idbAuth';
+import { clearAuthSession, loadAuthSession, saveApiBaseUrl } from './lib/idbAuth';
 import { connectClipStomp, type StompConnectionState } from './lib/stompClient';
 import { getInitialTheme, toggleTheme, type ThemeMode } from './lib/theme';
 import type { AuthSession, DeviceResponse } from './types/auth';
@@ -143,7 +143,10 @@ export function App() {
   useEffect(() => {
     let active = true;
     loadAuthSession()
-      .then((stored) => {
+      .then(async (stored) => {
+        if (stored) {
+          await saveApiBaseUrl();
+        }
         if (active) setSession(stored);
       })
       .finally(() => {

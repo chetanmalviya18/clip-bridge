@@ -30,12 +30,17 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
                 .toArray(String[]::new);
+        for (String origin : this.allowedOrigins) {
+            if (origin.contains("*")) {
+                throw new IllegalStateException("Wildcard STOMP origins are not allowed; configure exact ALLOWED_ORIGINS");
+            }
+        }
     }
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
         registry.addEndpoint("/ws-clip")
-                .setAllowedOriginPatterns(allowedOrigins);
+                .setAllowedOrigins(allowedOrigins);
     }
 
     @Override

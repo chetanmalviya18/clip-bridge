@@ -7,6 +7,7 @@ import type {
   PairingCodeResponse,
   UserSummary,
 } from '../types/auth';
+import { resolveApiUrl } from './config';
 import type {
   ClipContentType,
   ClipPageResponse,
@@ -47,7 +48,7 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(resolveApiUrl(path), { ...options, headers });
 
   if (response.status === 204) {
     return undefined as T;
@@ -204,7 +205,7 @@ export const clipApi = {
   },
 
   async fetchImageBlobUrl(token: string, imageUrl: string): Promise<string> {
-    const response = await fetch(imageUrl, {
+    const response = await fetch(resolveApiUrl(imageUrl), {
       headers: {
         Authorization: `Bearer ${token}`,
       },

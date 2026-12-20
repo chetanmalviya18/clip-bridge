@@ -51,4 +51,4 @@ clipbridge:
   internal:
     secret: ${CLIPBRIDGE_INTERNAL_SECRET:dev-only-change-me-clipbridge-internal-secret}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+    allowed-origins: ${ALLOWED_ORIGINS:${CORS_ALLOWED_ORIGINS:http://localhost:5173}}

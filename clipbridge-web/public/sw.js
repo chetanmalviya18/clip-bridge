@@ -2,6 +2,7 @@ const DB_NAME = 'clipbridge-db';
 const DB_VERSION = 1;
 const STORE_NAME = 'auth';
 const SESSION_KEY = 'session';
+const API_BASE_URL_KEY = 'api-base-url';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -11,7 +12,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-function readAuthTokenFromIndexedDb() {
+function readShareConfigFromIndexedDb() {
   return new Promise((resolve) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
@@ -22,22 +23,37 @@ function readAuthTokenFromIndexedDb() {
     };
     req.onsuccess = () => {
       const db = req.result;
+      let token = null;
+      let apiBaseUrl = '';
       try {
         const tx = db.transaction(STORE_NAME, 'readonly');
         const store = tx.objectStore(STORE_NAME);
-        const getReq = store.get(SESSION_KEY);
-        getReq.onsuccess = () => {
-          const session = getReq.result;
-          resolve(session ? session.deviceToken || session.accessToken || null : null);
+        const sessionReq = store.get(SESSION_KEY);
+        const baseUrlReq = store.get(API_BASE_URL_KEY);
+
+        sessionReq.onsuccess = () => {
+          const session = sessionReq.result;
+          token = session ? session.deviceToken || session.accessToken || null : null;
         };
-        getReq.onerror = () => resolve(null);
-        tx.oncomplete = () => db.close();
+        baseUrlReq.onsuccess = () => {
+          const raw = baseUrlReq.result;
+          apiBaseUrl = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
+        };
+
+        tx.oncomplete = () => {
+          db.close();
+          resolve({ token, apiBaseUrl });
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve({ token: null, apiBaseUrl: '' });
+        };
       } catch {
         db.close();
-        resolve(null);
+        resolve({ token: null, apiBaseUrl: '' });
       }
     };
-    req.onerror = () => resolve(null);
+    req.onerror = () => resolve({ token: null, apiBaseUrl: '' });
   });
 }
 
@@ -52,7 +68,7 @@ function buildSharedText(formData) {
 }
 
 async function handleShareTarget(request) {
-  const token = await readAuthTokenFromIndexedDb();
+  const { token, apiBaseUrl } = await readShareConfigFromIndexedDb();
   if (!token) {
     return Response.redirect('/?shared=auth', 303);
   }
@@ -64,7 +80,7 @@ async function handleShareTarget(request) {
     if (file && typeof file === 'object' && 'size' in file && file.size > 0) {
       const uploadBody = new FormData();
       uploadBody.append('file', file);
-      const res = await fetch('/api/v1/clips/upload', {
+      const res = await fetch(`${apiBaseUrl}/api/v1/clips/upload`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -79,7 +95,7 @@ async function handleShareTarget(request) {
       return Response.redirect('/?shared=error', 303);
     }
 
-    const res = await fetch('/api/v1/clips/push', {
+    const res = await fetch(`${apiBaseUrl}/api/v1/clips/push`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,

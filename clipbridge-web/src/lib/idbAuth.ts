@@ -1,10 +1,12 @@
 import type { AuthSession } from '../types/auth';
+import { API_BASE_URL } from './config';
 
 const DB_NAME = 'clipbridge-db';
 const DB_VERSION = 1;
 const STORE_NAME = 'auth';
 const SESSION_KEY = 'session';
 const DEVICE_UUID_KEY = 'device-uuid';
+const API_BASE_URL_KEY = 'api-base-url';
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -83,8 +85,13 @@ export async function loadAuthSession(): Promise<AuthSession | null> {
   return idbGet<AuthSession>(SESSION_KEY);
 }
 
+export async function saveApiBaseUrl(apiBaseUrl: string = API_BASE_URL): Promise<void> {
+  await idbSet(API_BASE_URL_KEY, apiBaseUrl);
+}
+
 export async function saveAuthSession(session: AuthSession): Promise<void> {
   await idbSet(SESSION_KEY, session);
+  await idbSet(API_BASE_URL_KEY, API_BASE_URL);
 }
 
 export async function clearAuthSession(): Promise<void> {
