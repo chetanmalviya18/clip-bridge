@@ -1,0 +1,238 @@
+name: Release Desktop Agent
+
+permissions:
+  contents: read
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch: {}
+
+env:
+  AGENT_MODULE: clipbridge-desktop-agent
+  SHADED_JAR: clipbridge-desktop-agent-0.1.0-SNAPSHOT.jar
+  MAIN_CLASS: com.clipbridge.agent.Main
+  APP_NAME: ClipBridge
+  APP_VENDOR: ClipBridge
+  APP_DESCRIPTION: Real-time cross-device actions and clipboard sync tray agent
+  JLINK_MODULES: java.base,java.desktop,java.logging,java.naming,java.net.http,java.sql,jdk.crypto.ec
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+          - ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Validate and write agent-defaults.properties
+        env:
+          CLIPBRIDGE_SERVER_URL: ${{ vars.CLIPBRIDGE_SERVER_URL }}
+          CLIPBRIDGE_WEB_URL: ${{ vars.CLIPBRIDGE_WEB_URL }}
+        run: |
+          if [ -z "${CLIPBRIDGE_SERVER_URL}" ]; then
+            echo "::error::Repository variable CLIPBRIDGE_SERVER_URL is empty. Configure it under Settings -> Secrets and variables -> Actions -> Variables."
+            exit 1
+          fi
+          if [ -z "${CLIPBRIDGE_WEB_URL}" ]; then
+            echo "::error::Repository variable CLIPBRIDGE_WEB_URL is empty. Configure it under Settings -> Secrets and variables -> Actions -> Variables."
+            exit 1
+          fi
+          printf 'server.url=%s\nweb.url=%s\n' "${CLIPBRIDGE_SERVER_URL}" "${CLIPBRIDGE_WEB_URL}" \
+            > "${AGENT_MODULE}/src/main/resources/agent-defaults.properties"
+
+      - name: Resolve app version
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_VERSION="${GITHUB_REF_NAME#v}"
+            APP_VERSION="${RAW_VERSION%%[-+]*}"
+          else
+            APP_VERSION="0.1.0"
+          fi
+          if [ -z "${APP_VERSION}" ]; then
+            echo "::error::Failed to derive numeric app version from ref '${GITHUB_REF_NAME}'."
+            exit 1
+          fi
+          echo "APP_VERSION=${APP_VERSION}" >> "${GITHUB_ENV}"
+
+      - name: Build shaded agent JAR
+        run: |
+          mvn -B -f "${AGENT_MODULE}/pom.xml" -DskipTests package
+          mkdir -p "${AGENT_MODULE}/target/jpackage-input"
+          cp "${AGENT_MODULE}/target/${SHADED_JAR}" "${AGENT_MODULE}/target/jpackage-input/${SHADED_JAR}"
+
+      - name: Package Windows MSI and portable ZIP
+        if: matrix.os == 'windows-latest'
+        run: |
+          if ! command -v candle.exe >/dev/null 2>&1; then
+            echo "WiX 3 (candle.exe) not found on runner; installing via Chocolatey..."
+            choco install wixtoolset -y
+          fi
+          for wix_dir in "/c/Program Files (x86)/WiX Toolset"*/bin "/c/Program Files/WiX Toolset"*/bin; do
+            if [ -d "${wix_dir}" ]; then
+              export PATH="${wix_dir}:${PATH}"
+            fi
+          done
+          mkdir -p dist dist-image
+
+          jpackage \
+            --type msi \
+            --name "${APP_NAME}" \
+            --app-version "${APP_VERSION}" \
+            --vendor "${APP_VENDOR}" \
+            --description "${APP_DESCRIPTION}" \
+            --input "${AGENT_MODULE}/target/jpackage-input" \
+            --main-jar "${SHADED_JAR}" \
+            --main-class "${MAIN_CLASS}" \
+            --java-options "-Xmx64m" \
+            --add-modules "${JLINK_MODULES}" \
+            --win-menu \
+            --win-shortcut \
+            --win-per-user-install \
+            --dest dist
+
+          jpackage \
+            --type app-image \
+            --name "${APP_NAME}" \
+            --app-version "${APP_VERSION}" \
+            --vendor "${APP_VENDOR}" \
+            --description "${APP_DESCRIPTION}" \
+            --input "${AGENT_MODULE}/target/jpackage-input" \
+            --main-jar "${SHADED_JAR}" \
+            --main-class "${MAIN_CLASS}" \
+            --java-options "-Xmx64m" \
+            --add-modules "${JLINK_MODULES}" \
+            --dest dist-image
+
+          mv "dist/${APP_NAME}-${APP_VERSION}.msi" "dist/${APP_NAME}-${APP_VERSION}-windows-x64.msi"
+          powershell.exe -NoProfile -Command \
+            "Compress-Archive -Path 'dist-image/${APP_NAME}' -DestinationPath 'dist/${APP_NAME}-${APP_VERSION}-windows-x64-portable.zip' -Force"
+
+      - name: Package macOS DMG (unsigned)
+        if: matrix.os == 'macos-latest'
+        run: |
+          mkdir -p dist
+          jpackage \
+            --type dmg \
+            --name "${APP_NAME}" \
+            --app-version "${APP_VERSION}" \
+            --vendor "${APP_VENDOR}" \
+            --description "${APP_DESCRIPTION}" \
+            --input "${AGENT_MODULE}/target/jpackage-input" \
+            --main-jar "${SHADED_JAR}" \
+            --main-class "${MAIN_CLASS}" \
+            --java-options "-Xmx64m" \
+            --add-modules "${JLINK_MODULES}" \
+            --dest dist
+
+          mv "dist/${APP_NAME}-${APP_VERSION}.dmg" "dist/${APP_NAME}-${APP_VERSION}-macos-arm64.dmg"
+
+      - name: Package Linux DEB and portable tar.gz
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          if ! command -v fakeroot >/dev/null 2>&1 || ! command -v dpkg-deb >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y fakeroot dpkg-dev
+          fi
+          mkdir -p dist dist-image
+
+          jpackage \
+            --type deb \
+            --name "${APP_NAME}" \
+            --app-version "${APP_VERSION}" \
+            --vendor "${APP_VENDOR}" \
+            --description "${APP_DESCRIPTION}" \
+            --input "${AGENT_MODULE}/target/jpackage-input" \
+            --main-jar "${SHADED_JAR}" \
+            --main-class "${MAIN_CLASS}" \
+            --java-options "-Xmx64m" \
+            --add-modules "${JLINK_MODULES}" \
+            --linux-shortcut \
+            --dest dist
+
+          jpackage \
+            --type app-image \
+            --name "${APP_NAME}" \
+            --app-version "${APP_VERSION}" \
+            --vendor "${APP_VENDOR}" \
+            --description "${APP_DESCRIPTION}" \
+            --input "${AGENT_MODULE}/target/jpackage-input" \
+            --main-jar "${SHADED_JAR}" \
+            --main-class "${MAIN_CLASS}" \
+            --java-options "-Xmx64m" \
+            --add-modules "${JLINK_MODULES}" \
+            --dest dist-image
+
+          DEB_FILE=$(find dist -maxdepth 1 -name '*.deb' -print -quit)
+          mv "${DEB_FILE}" "dist/${APP_NAME}-${APP_VERSION}-linux-amd64.deb"
+          tar -czf "dist/${APP_NAME}-${APP_VERSION}-linux-x64-portable.tar.gz" -C dist-image "${APP_NAME}"
+
+      - name: Upload OS installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-artifacts
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          INSTALL_NOTES=$(cat <<'EOF'
+          ## Install notes
+
+          - **Windows (`ClipBridge-*-windows-x64.msi` / portable `.zip`):** Unsigned installer — if Windows Defender SmartScreen appears, click **More info > Run anyway**.
+          - **macOS (`ClipBridge-*-macos-arm64.dmg`):** Unsigned app — right-click `ClipBridge.app` and click **Open**, or approve it under **System Settings > Privacy & Security** if blocked.
+          - **Linux (`ClipBridge-*-linux-amd64.deb` / portable `.tar.gz`):** Experimental — some desktop environments do not show tray icons. Run with `--headless` or check `~/.clipbridge/agent.log` if no tray icon appears.
+          EOF
+          )
+
+          gh release create "${GITHUB_REF_NAME}" \
+            release-artifacts/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "ClipBridge Desktop Agent ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --notes "${INSTALL_NOTES}"
