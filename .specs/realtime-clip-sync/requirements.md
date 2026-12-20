@@ -11,7 +11,7 @@
 Implement **real-time cross-device clipboard synchronization, burst deduplication, offline catch-up queueing, `≤ 2 MB` screenshot ingestion, and Android Web Share Target delivery** across `device-sync-service` (`:8081`), `clip-vault-service` (`:8082` media persistence/serving), and `clipbridge-web` (`:5173`).
 
 Out of scope for this feature (covered in subsequent feature specs):
-* Kafka `clip.events` vault consumer, Jsoup URL metadata enrichment, hybrid Postgres `tsvector` search, lifecycle transitions (`OPENED`/`APPLIED`/`ARCHIVED`), and 24-hour overdue watchdog (`.specs/clip-vault/`)
+* Internal `/internal/clips/events` vault persistence, Jsoup URL metadata enrichment, hybrid Postgres `tsvector` search, lifecycle transitions (`OPENED`/`APPLIED`/`ARCHIVED`), and 24-hour overdue watchdog (`.specs/clip-vault/`)
 * `clipbridge-desktop-agent` Windows/macOS SystemTray & 350ms clipboard watcher (`.specs/desktop-agent/`)
 
 ---
@@ -46,34 +46,34 @@ Out of scope for this feature (covered in subsequent feature specs):
 
 ---
 
-### FR-3: Text/URL/Code Ingestion, 5s Deduplication & Kafka Event Publishing (`device-sync-service :8081`)
+### FR-3: Text/URL/Code Ingestion, 5s Deduplication & Async Vault Event Delivery (`device-sync-service :8081`)
 * **FR-3.1 (REST Clip Push):** `POST /api/v1/clips/push` (authenticated JWT) accepts `{ content, contentType?, targetDeviceUuid? }`:
   * Validates non-blank `content` with UTF-8 byte length `≤ 102,400` bytes (`100 KB`, returning `400`/`413` if exceeded).
   * Derives `userId` and `sourceDeviceUuid` strictly from the validated JWT (if `USER` token without `deviceUuid`, defaults `sourceDeviceUuid` to `"web-session"` or requires `deviceUuid`).
   * Validates `targetDeviceUuid` (if provided) belongs to `jwt.userId` (`403`/`404` otherwise).
-* **FR-3.2 (5-Second Burst Deduplication):** Computes SHA-256 hex digest of normalized content and executes atomic Redis `SETNX dedup:{userId}:{sha256} "1" EX 5`. If the key already existed, returns `202 Accepted` with `{ clipUuid: null, deduplicated: true }` without broadcasting or publishing to Kafka.
-* **FR-3.3 (Broadcast & Kafka Publish):**
+* **FR-3.2 (5-Second Burst Deduplication):** Computes SHA-256 hex digest of normalized content and executes atomic Redis `SETNX dedup:{userId}:{sha256} "1" EX 5`. If the key already existed, returns `202 Accepted` with `{ clipUuid: null, deduplicated: true }` without broadcasting or calling the vault.
+* **FR-3.3 (Broadcast & Async Vault Event POST):**
   * Delivers `ClipPushMessage` over STOMP `/user/queue/clips` to online target devices (skipping `sourceDeviceUuid` unless explicitly targeted) and queues for offline devices.
-  * Declares Kafka topic `clip.events` (`1` partition, `1` replica) as a Spring `@Bean` and publishes `ClipCreatedEvent` keyed by `String.valueOf(userId)`.
+  * Posts `ClipCreatedEvent` asynchronously on a Virtual Thread to `clip-vault-service` `POST /internal/clips/events` with `X-Internal-Secret`, retrying up to 2 times with a 1-second pause and logging only `clipUuid` and endpoint at `ERROR` on failure.
 
 **Acceptance Criteria:**
-1. Pushing identical content twice within 5 seconds for the same user produces `deduplicated: false` then `deduplicated: true` and publishes only 1 Kafka event.
+1. Pushing identical content twice within 5 seconds for the same user produces `deduplicated: false` then `deduplicated: true` and dispatches only 1 vault event.
 2. Pushing identical content simultaneously by User A and User B is **not** blocked across users.
 
 ---
 
-### FR-4: Small Screenshot Upload (`≤ 2 MB`) Without Kafka Binary Bloat (`:8081` & `:8082`)
+### FR-4: Small Screenshot Upload (`≤ 2 MB` via Internal HTTP) (`:8081` & `:8082`)
 * **FR-4.1 (Multipart Upload on `:8081`):** `POST /api/v1/clips/upload` (authenticated JWT, `multipart/form-data`: `file`, `targetDeviceUuid?`):
   * Validates `file` is non-empty, `size <= 2,097,152` bytes (`2 MB`), and MIME type is `image/png`, `image/jpeg`, or `image/webp` (`400` otherwise).
   * Performs 5s SHA-256 burst deduplication on file bytes (`dedup:{userId}:{sha256}`).
   * Calls `clip-vault-service` (`:8082`) internal endpoint `POST /internal/clips/media` (authenticated via `X-Internal-Secret`) to persist the `IMAGE` `clip_items` row + `clip_attachments` (`BYTEA`) atomically **before** broadcasting.
-  * Broadcasts lightweight `ClipPushMessage` (`imageUrl: /api/v1/clips/{clipUuid}/image`, `mimeType`, `sizeBytes`) to STOMP/offline queue and publishes `ClipCreatedEvent` (metadata only—no binary bytes) to Kafka `clip.events`.
+  * Broadcasts lightweight `ClipPushMessage` (`imageUrl: /api/v1/clips/{clipUuid}/image`, `mimeType`, `sizeBytes`) to STOMP/offline queue with no trailing `/internal/clips/events` call.
 * **FR-4.2 (Internal Media Store & Authenticated Image Fetch on `:8082`):**
   * `POST /internal/clips/media` verifies `X-Internal-Secret` (`401`/`403` if invalid) and stores `clip_items` (`IMAGE`) + `clip_attachments` (`BYTEA`) in one ACID transaction.
   * `GET /api/v1/clips/{clipUuid}/image` (authenticated JWT) verifies `attachment.userId == jwt.userId` (`403`/`404` otherwise) and returns image bytes with `Content-Type` and `Cache-Control: private, max-age=3600`.
 
 **Acceptance Criteria:**
-1. Uploading a 500 KB PNG via `:8081` persists it in `clipbridge_vault`, delivers the image card over STOMP without placing binary data on Kafka, and allows the owning user to fetch `GET /api/v1/clips/{clipUuid}/image`.
+1. Uploading a 500 KB PNG via `:8081` persists it in `clipbridge_vault`, delivers the image card over STOMP, and allows the owning user to fetch `GET /api/v1/clips/{clipUuid}/image`.
 2. Another user requesting that `clipUuid` image receives `403`/`404`.
 
 ---

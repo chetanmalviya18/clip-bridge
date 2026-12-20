@@ -15,11 +15,11 @@
    │                                                 ├── Redis SETNX dedup:{userId}:{sha256} (5s)
    │                                                 ├── Online target devices ──► STOMP /user/queue/clips
    │                                                 ├── Offline target devices ─► Redis offline:queue:{uuid} (7d, cap 100)
-   │                                                 └── Kafka Producer ─────────► topic: clip.events (key=userId)
+   │                                                 └── Async Virtual Thread ───► POST :8082/internal/clips/events (2 retries @ 1s)
    │
    ├── POST /api/v1/clips/upload (≤2MB Image) ──► [device-sync-service :8081]
    │                                                 ├── RestClient + X-Internal-Secret ──► POST :8082/internal/clips/media
-   │                                                 └── Broadcasts lightweight ClipPushMessage + Kafka clip.events
+   │                                                 └── Broadcasts lightweight ClipPushMessage over STOMP / offline queue
    │
    └── WS/STOMP /ws-clip ───────────────────────► [device-sync-service :8081]
        ├── CONNECT: Authorization: Bearer <jwt> (checks Redis revoked:device)
@@ -57,9 +57,9 @@ To target individual online devices, skip `sourceDeviceUuid`, and drain `offline
 
 ---
 
-## 3. Clip Ingestion, Deduplication, Offline Queue & Kafka (`device-sync-service :8081`)
+## 3. Clip Ingestion, Deduplication, Offline Queue & Async Vault Events (`device-sync-service :8081`)
 
-### 3.1 `com.clipbridge.sync.clip` & `com.clipbridge.sync.kafka`
+### 3.1 `com.clipbridge.sync.clip`
 * **DTOs (`clip/dto/`):**
   * `ClipContentType`: `URL`, `COMMAND`, `CODE`, `IMAGE`, `TEXT`
   * `PushClipRequest(@NotBlank String content, ClipContentType contentType, String targetDeviceUuid)`
@@ -73,15 +73,15 @@ To target individual online devices, skip `sourceDeviceUuid`, and drain `offline
 * `RedisClipUpdateSubscriber` (`MessageListener`):
   * Configured via `RedisMessageListenerContainer` listening to `PatternTopic("user:clips:*")`.
   * Extracts `userId` from channel name (`user:clips:{userId}`), reads online `deviceUuid`s from `WebSocketSessionRegistry`, and pushes JSON update to each device's `/user/queue/updates`.
-* `KafkaTopicConfig`:
-  * Declares `@Bean NewTopic clipEventsTopic()` (`"clip.events"`, `1` partition, `1` replica).
+* `VaultEventClient`:
+  * Spring `RestClient` client posting `ClipCreatedEvent` JSON with `X-Internal-Secret` to `${clipbridge.internal.vault-base-url}/internal/clips/events`.
 * `ClipIngestService`:
   * Validates `content` UTF-8 size `<= 102_400` bytes (for `/push`), or validates image `<= 2_097_152` bytes & magic bytes/MIME (`image/png`, `image/jpeg`, `image/webp`) for `/upload`.
   * Computes SHA-256 hex digest (`MessageDigest`) and checks `SETNX dedup:{userId}:{sha256} "1" EX 5`.
   * Validates `targetDeviceUuid` ownership if non-null (`ForbiddenException`/`ResourceNotFoundException`).
-  * For `/upload`, forwards multipart payload via Spring `RestClient` (`X-Internal-Secret`) to `${clipbridge.internal.vault-base-url}/internal/clips/media` **before** STOMP/Kafka broadcast.
+  * For `/upload`, forwards multipart payload via Spring `RestClient` (`X-Internal-Secret`) to `${clipbridge.internal.vault-base-url}/internal/clips/media` **before** STOMP broadcast (with no trailing event call).
   * Fans out `ClipPushMessage` to all registered devices of `userId` (excluding `sourceDeviceUuid` unless explicitly targeted): online devices via `SimpMessagingTemplate.convertAndSendToUser(deviceUuid, "/queue/clips", msg)`, offline devices via `OfflineQueueService.enqueue`.
-  * Sends `ClipCreatedEvent` to Kafka topic `clip.events` with key `String.valueOf(userId)`.
+  * Dispatches `ClipCreatedEvent` asynchronously off the request thread (Virtual Thread) via `VaultEventClient.postEvent(event)`, retrying up to 2 times with a 1-second pause and logging only `clipUuid` and endpoint at `ERROR` if all attempts fail.
 * `ClipController`:
   * `POST /api/v1/clips/push` (`202 Accepted`)
   * `POST /api/v1/clips/upload` (`202 Accepted`, `multipart/form-data`)
@@ -120,6 +120,6 @@ To target individual online devices, skip `sourceDeviceUuid`, and drain `offline
 ---
 
 ## 6. Verification Strategy
-* **`:8081`:** Unit + `@SpringBootTest` MockMvc tests for `ClipIngestService` (100 KB limit, 5s SHA-256 dedup, cross-user isolation, offline queue `LTRIM 100` & FIFO drain), `StompAuthChannelInterceptor` (valid vs revoked vs missing JWT), and `ClipController` (`/push` & `/upload` mocking `RestClient`/`KafkaTemplate`).
+* **`:8081`:** Unit + `@SpringBootTest` MockMvc tests for `ClipIngestService` (100 KB limit, 5s SHA-256 dedup, cross-user isolation, offline queue `LTRIM 100` & FIFO drain, async `VaultEventClient` retries & safe failure logging), `StompAuthChannelInterceptor` (valid vs revoked vs missing JWT), and `ClipController` (`/push` & `/upload` mocking `VaultMediaClient`/`VaultEventClient`).
 * **`:8082`:** Unit + MockMvc tests for `InternalSecretFilter` (`401` on bad secret, `200`/`201` on valid), `POST /internal/clips/media`, and `GET /api/v1/clips/{clipUuid}/image` (`200` for owner, `403` for other user, `404` when missing).
 * **`clipbridge-web`:** `npm install` + `npm run build` (`tsc -b && vite build`) succeeds cleanly.

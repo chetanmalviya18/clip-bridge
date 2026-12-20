@@ -1,6 +1,6 @@
 package com.clipbridge.vault.clip;
 
-import com.clipbridge.vault.kafka.dto.ClipCreatedEvent;
+import com.clipbridge.vault.clip.dto.ClipCreatedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -10,7 +10,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * Persists Kafka ClipCreatedEvent records idempotently into clip_items.
+ * Persists internal ClipCreatedEvent records idempotently into clip_items.
  */
 @Service
 @RequiredArgsConstructor

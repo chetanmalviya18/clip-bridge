@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Durable event published to Kafka topic clip.events for clip-vault-service ingestion.
+ * Durable event posted asynchronously to clip-vault-service /internal/clips/events.
  */
 public record ClipCreatedEvent(
         UUID clipUuid,

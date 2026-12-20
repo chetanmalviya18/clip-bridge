@@ -12,16 +12,11 @@ import com.clipbridge.sync.common.PayloadTooLargeException;
 import com.clipbridge.sync.common.ResourceNotFoundException;
 import com.clipbridge.sync.device.RegisteredDevice;
 import com.clipbridge.sync.device.RegisteredDeviceRepository;
-import com.clipbridge.sync.kafka.KafkaTopicConfig;
 import com.clipbridge.sync.security.ClipBridgePrincipal;
 import com.clipbridge.sync.security.DeviceRevocationStore;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.support.SendResult;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -39,12 +34,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 /**
- * Coordinates clip validation, 5s SHA-256 deduplication, STOMP/offline fan-out, and Kafka publishing.
+ * Coordinates clip validation, 5s SHA-256 deduplication, STOMP/offline fan-out, and async vault event delivery.
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class ClipIngestService {
 
@@ -52,6 +48,8 @@ public class ClipIngestService {
     public static final int MAX_IMAGE_BYTES = 2 * 1024 * 1024;
     static final String DEDUP_KEY_PREFIX = "dedup:";
     static final Duration DEDUP_TTL = Duration.ofSeconds(5);
+    static final int MAX_EVENT_RETRIES = 2;
+    static final Duration DEFAULT_EVENT_RETRY_DELAY = Duration.ofSeconds(1);
     private static final Set<String> ALLOWED_MIME_TYPES = Set.of("image/png", "image/jpeg", "image/webp");
     private static final String USER_CLIPS_DEST = "/queue/clips";
     private static final String WEB_SESSION_DEVICE = "web-session";
@@ -61,9 +59,55 @@ public class ClipIngestService {
     private final DeviceRevocationStore revocationStore;
     private final OfflineQueueService offlineQueueService;
     private final SimpMessagingTemplate messagingTemplate;
-    private final KafkaTemplate<String, String> kafkaTemplate;
     private final VaultMediaClient vaultMediaClient;
-    private final ObjectMapper objectMapper;
+    private final VaultEventClient vaultEventClient;
+    private final Executor eventExecutor;
+    private final Duration eventRetryDelay;
+
+    @Autowired
+    public ClipIngestService(
+            RegisteredDeviceRepository deviceRepository,
+            StringRedisTemplate redisTemplate,
+            DeviceRevocationStore revocationStore,
+            OfflineQueueService offlineQueueService,
+            SimpMessagingTemplate messagingTemplate,
+            VaultMediaClient vaultMediaClient,
+            VaultEventClient vaultEventClient
+    ) {
+        this(
+                deviceRepository,
+                redisTemplate,
+                revocationStore,
+                offlineQueueService,
+                messagingTemplate,
+                vaultMediaClient,
+                vaultEventClient,
+                Executors.newVirtualThreadPerTaskExecutor(),
+                DEFAULT_EVENT_RETRY_DELAY
+        );
+    }
+
+    ClipIngestService(
+            RegisteredDeviceRepository deviceRepository,
+            StringRedisTemplate redisTemplate,
+            DeviceRevocationStore revocationStore,
+            OfflineQueueService offlineQueueService,
+            SimpMessagingTemplate messagingTemplate,
+            VaultMediaClient vaultMediaClient,
+            VaultEventClient vaultEventClient,
+            Executor eventExecutor,
+            Duration eventRetryDelay
+    ) {
+        this.deviceRepository = deviceRepository;
+        this.redisTemplate = redisTemplate;
+        this.revocationStore = revocationStore;
+        this.offlineQueueService = offlineQueueService;
+        this.messagingTemplate = messagingTemplate;
+        this.vaultMediaClient = vaultMediaClient;
+        this.vaultEventClient = vaultEventClient;
+        this.eventExecutor = eventExecutor;
+        this.eventRetryDelay = eventRetryDelay;
+    }
 
     public ClipPushResponse pushClip(ClipBridgePrincipal principal, PushClipRequest request) {
         String content = request.content();
@@ -82,7 +126,8 @@ public class ClipIngestService {
 
         ClipContentType contentType = resolveTextType(request.contentType(), content);
         UUID clipUuid = UUID.randomUUID();
-        dispatchAndPublish(
+        Instant now = Instant.now();
+        dispatchToDevices(
                 clipUuid,
                 principal.userId(),
                 sourceDeviceUuid,
@@ -90,8 +135,22 @@ public class ClipIngestService {
                 contentType,
                 content,
                 contentHash,
-                Map.of()
+                Map.of(),
+                now
         );
+
+        ClipCreatedEvent event = new ClipCreatedEvent(
+                clipUuid,
+                principal.userId(),
+                sourceDeviceUuid,
+                targetDeviceUuid,
+                contentType,
+                content,
+                contentHash,
+                Map.of(),
+                now
+        );
+        publishEventAsync(event);
 
         return new ClipPushResponse(clipUuid, false);
     }
@@ -155,7 +214,7 @@ public class ClipIngestService {
                 "sizeBytes", stored.sizeBytes()
         );
 
-        dispatchAndPublish(
+        dispatchToDevices(
                 clipUuid,
                 principal.userId(),
                 sourceDeviceUuid,
@@ -163,13 +222,14 @@ public class ClipIngestService {
                 ClipContentType.IMAGE,
                 displayName,
                 contentHash,
-                metadata
+                metadata,
+                Instant.now()
         );
 
         return new ClipUploadResponse(clipUuid, false, stored.imageUrl());
     }
 
-    private void dispatchAndPublish(
+    private void dispatchToDevices(
             UUID clipUuid,
             Long userId,
             String sourceDeviceUuid,
@@ -177,9 +237,9 @@ public class ClipIngestService {
             ClipContentType contentType,
             String rawContent,
             String contentHash,
-            Map<String, Object> metadata
+            Map<String, Object> metadata,
+            Instant timestamp
     ) {
-        Instant now = Instant.now();
         List<RegisteredDevice> userDevices = deviceRepository.findAllByUserIdOrderByCreatedAtDesc(userId);
         String sourceDeviceName = userDevices.stream()
                 .filter(d -> d.getDeviceUuid().equals(sourceDeviceUuid))
@@ -198,7 +258,7 @@ public class ClipIngestService {
                 contentHash,
                 "UNOPENED",
                 metadata,
-                now
+                timestamp
         );
 
         for (RegisteredDevice device : userDevices) {
@@ -217,49 +277,55 @@ public class ClipIngestService {
                 offlineQueueService.enqueue(candidateUuid, pushMessage);
             }
         }
-
-        ClipCreatedEvent event = new ClipCreatedEvent(
-                clipUuid,
-                userId,
-                sourceDeviceUuid,
-                targetDeviceUuid,
-                contentType,
-                rawContent,
-                contentHash,
-                metadata,
-                now
-        );
-        publishToKafka(userId, event);
     }
 
-    private void publishToKafka(Long userId, ClipCreatedEvent event) {
-        try {
-            String json = objectMapper.writeValueAsString(event);
-            CompletableFuture<SendResult<String, String>> future = kafkaTemplate.send(
-                    KafkaTopicConfig.CLIP_EVENTS_TOPIC,
-                    String.valueOf(userId),
-                    json
-            );
-            if (future != null) {
-                future.whenComplete((result, ex) -> {
-                    if (ex != null) {
+    CompletableFuture<Void> publishEventAsync(ClipCreatedEvent event) {
+        return CompletableFuture.runAsync(() -> postEventWithRetries(event), eventExecutor);
+    }
+
+    private void postEventWithRetries(ClipCreatedEvent event) {
+        for (int attempt = 0; attempt <= MAX_EVENT_RETRIES; attempt++) {
+            try {
+                vaultEventClient.postEvent(event);
+                log.debug(
+                        "Delivered clipUuid={} to endpoint={}",
+                        event.clipUuid(),
+                        VaultEventClient.INTERNAL_EVENTS_PATH
+                );
+                return;
+            } catch (Exception ex) {
+                if (attempt < MAX_EVENT_RETRIES) {
+                    if (!pauseBeforeRetry()) {
                         log.error(
-                                "Failed to publish clipUuid={} to Kafka topic={}",
+                                "Interrupted retrying clipUuid={} for endpoint={}",
                                 event.clipUuid(),
-                                KafkaTopicConfig.CLIP_EVENTS_TOPIC,
-                                ex
+                                VaultEventClient.INTERNAL_EVENTS_PATH
                         );
-                    } else {
-                        log.debug(
-                                "Published clipUuid={} to Kafka topic={}",
-                                event.clipUuid(),
-                                KafkaTopicConfig.CLIP_EVENTS_TOPIC
-                        );
+                        return;
                     }
-                });
+                } else {
+                    log.error(
+                            "Failed to deliver clipUuid={} to endpoint={} after {} attempts",
+                            event.clipUuid(),
+                            VaultEventClient.INTERNAL_EVENTS_PATH,
+                            MAX_EVENT_RETRIES + 1,
+                            ex
+                    );
+                }
             }
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to serialize ClipCreatedEvent", ex);
+        }
+    }
+
+    private boolean pauseBeforeRetry() {
+        if (eventRetryDelay == null || eventRetryDelay.isZero() || eventRetryDelay.isNegative()) {
+            return true;
+        }
+        try {
+            Thread.sleep(eventRetryDelay);
+            return true;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

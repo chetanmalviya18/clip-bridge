@@ -8,6 +8,6 @@
 
 ## Tasks
 
-- [x] [TASK-1.1] Add Testcontainers dependencies (`spring-boot-testcontainers`, `junit-jupiter`, `postgresql`, `kafka`) to `clip-vault-service/pom.xml` and implement `PostgresVaultSearchContainerTest` (2 tests: Flyway + `tsvector`/escaped `ILIKE`/JSONB/isolation + 24h watchdog/cascade delete) and `KafkaClipConsumerContainerTest` (poison-pill retry + idempotent `clip.events` ingestion), verified with `mvn -f clip-vault-service/pom.xml test`.
+- [x] [TASK-1.1] Add Testcontainers dependencies (`spring-boot-testcontainers`, `junit-jupiter`, `postgresql`) to `clip-vault-service/pom.xml` and implement `PostgresVaultSearchContainerTest` (2 tests: Flyway + `tsvector`/escaped `ILIKE`/JSONB/isolation + 24h watchdog/cascade delete), verified with `mvn -f clip-vault-service/pom.xml test`.
 - [x] [TASK-1.2] Add Testcontainers dependencies (`spring-boot-testcontainers`, `junit-jupiter`, `postgresql`) to `device-sync-service/pom.xml` and implement `RedisOfflineQueueContainerTest` (`OfflineQueueService` bounded `100`-item FIFO, `7d` TTL, drain + `DeviceRevocationStore` real Redis keys/TTLs), verified with `mvn -f device-sync-service/pom.xml test`.
-- [x] [TASK-1.3] Refine `README.md` for engineering accuracy: rename **`Verified Guarantee`** to **`Design Goal`**, soften the privacy filter wording to heuristic pattern blocking, add the **Why Text Uses Kafka While Screenshots Use Internal HTTP** explanation, and update the Testing & Quality details.
+- [x] [TASK-1.3] Refine `README.md` for engineering accuracy: rename **`Verified Guarantee`** to **`Design Goal`**, soften the privacy filter wording to heuristic pattern blocking, add the **Why events go to the vault over internal HTTP** explanation, and update the Testing & Quality details.

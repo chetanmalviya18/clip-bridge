@@ -26,3 +26,6 @@ Thumbs.db
 
 # Local Desktop Agent Credentials
 .clipbridge/
+
+# Personal Study Notes
+study-notes/

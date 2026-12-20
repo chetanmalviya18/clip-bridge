@@ -12,7 +12,7 @@ Implement end-to-end **User Authentication (Email + Password JWT)**, **Ephemeral
 
 Out of scope for this feature (covered in subsequent specs):
 * STOMP WebSocket clip delivery & offline queues
-* Clip ingestion, Kafka `clip.events`, Jsoup enrichment, and 24h watchdog
+* Clip ingestion, internal `/internal/clips/events` vault persistence, Jsoup enrichment, and 24h watchdog
 * Desktop Java Agent UI/clipboard polling
 
 ---

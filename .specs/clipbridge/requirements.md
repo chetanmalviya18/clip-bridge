@@ -17,7 +17,7 @@ Moving job links, terminal commands, code snippets, or screenshots between mobil
 * Lack actionable lifecycle tracking, causing saved job links to be forgotten.
 
 ### Solution
-ClipBridge automatically captures desktop clipboard changes (via a lightweight Java 21 system-tray daemon) and one-tap Android shares (via an installable React PWA implementing the Web Share Target API), delivering clips in real time across paired devices via WebSockets (`STOMP`), enriching URLs asynchronously via Kafka, tracking clip lifecycle (`UNOPENED`, `OPENED`, `APPLIED`, `ARCHIVED`), and flagging forgotten `UNOPENED` links after 24 hours.
+ClipBridge automatically captures desktop clipboard changes (via a lightweight Java 21 system-tray daemon) and one-tap Android shares (via an installable React PWA implementing the Web Share Target API), delivering clips in real time across paired devices via WebSockets (`STOMP`), persisting and enriching URLs asynchronously over internal HTTP, tracking clip lifecycle (`UNOPENED`, `OPENED`, `APPLIED`, `ARCHIVED`), and flagging forgotten `UNOPENED` links after 24 hours.
 
 ---
 
@@ -26,12 +26,12 @@ ClipBridge automatically captures desktop clipboard changes (via a lightweight J
 | Layer | Technology Choice |
 | :--- | :--- |
 | **Language & Runtime** | **Java 21 (LTS)** with Virtual Threads enabled (`spring.threads.virtual.enabled=true`) |
-| **Backend Framework** | **Spring Boot `3.5.x`** (Zero Jackson 3 friction with JJWT, Spring Kafka, and Flyway) |
+| **Backend Framework** | **Spring Boot `3.5.x`** (Zero Jackson 3 friction with JJWT and Flyway) |
 | **API Docs / OpenAPI** | **`springdoc-openapi-starter-webmvc-ui` `2.10.1`** (`/swagger-ui/index.html` on both services) |
 | **Microservices** | `device-sync-service` (`:8081`) & `clip-vault-service` (`:8082`) |
 | **Relational & Document Store** | **PostgreSQL 16** (single container, two isolated DBs/schemas via Flyway: `clipbridge_devices` & `clipbridge_vault` using `JSONB` + GIN/full-text indexes + `BYTEA` `clip_attachments` for `≤ 2 MB` screenshots) |
 | **In-Memory / PubSub** | **Redis 7** (presence, 6-digit pairing codes, revoked-device cache, 5s dedup, Pub/Sub `user:clips:{userId}`, bounded 7d offline queues) |
-| **Event Streaming** | **Apache Kafka `3.9.0`** (single-node **KRaft mode** — no Zookeeper, topic `clip.events`) |
+| **Internal Service Transport** | **Spring `RestClient` over HTTP** (`X-Internal-Secret` protected `/internal/clips/events` & `/internal/clips/media`) |
 | **Security** | Spring Security + BCrypt password hashing + Stateless JWT (`user` access tokens & `device-scoped` JWTs) |
 | **Web Client (PWA)** | **React 19 + TypeScript + Tailwind CSS + Vite** (`clipbridge-web`, `:5173`) with `IndexedDB` token store & Service Worker `share_target` |
 | **Mobile HTTPS Access** | **Cloudflare Tunnel / ngrok** `https://` pointing to Vite `:5173` (proxying `/api` & `/ws-clip` to `:8081` / `:8082`) |
@@ -70,7 +70,7 @@ ClipBridge automatically captures desktop clipboard changes (via a lightweight J
 
 ### FR-3: Real-Time Clip Ingestion, Deduplication & STOMP Delivery
 * **FR-3.1 (REST Text / URL / Code / Command Ingestion):** `device-sync-service` (`:8081`) shall accept clip pushes via REST `POST /api/v1/clips/push` (`{ content, contentType?, targetDeviceUuid? }`, max `100 KB` text) rather than over STOMP client-send frames, deriving `userId` and `sourceDeviceUuid` from the JWT.
-* **FR-3.2 (5-Second Burst Deduplication):** Before broadcasting or publishing to Kafka, `:8081` shall compute SHA-256 of the normalized payload and run atomic Redis `SETNX dedup:{userId}:{sha256} "1" EX 5`. Duplicate submissions within 5 seconds for the same user shall be suppressed cleanly (`200`/`202` no-op).
+* **FR-3.2 (5-Second Burst Deduplication):** Before broadcasting or posting to `:8082`, `:8081` shall compute SHA-256 of the normalized payload and run atomic Redis `SETNX dedup:{userId}:{sha256} "1" EX 5`. Duplicate submissions within 5 seconds for the same user shall be suppressed cleanly (`200`/`202` no-op).
 * **FR-3.3 (STOMP Real-Time Fan-Out):** `:8081` shall publish clips to Redis Pub/Sub (`user:clips:{userId}`) and deliver payloads over STOMP `/ws-clip` (`Authorization: Bearer <token>` in `CONNECT` header):
   * `/user/queue/clips` for incoming live clips & offline catch-up drains (skipping `sourceDeviceUuid` unless targeted).
   * `/user/queue/updates` for async Jsoup enrichment, lifecycle status updates, 24h overdue alerts, and deletions.
@@ -94,17 +94,17 @@ ClipBridge automatically captures desktop clipboard changes (via a lightweight J
 
 ### FR-5: Small Screenshot Handling (`≤ 2 MB` in PostgreSQL)
 * **FR-5.1 (Multipart Screenshot Upload):** `device-sync-service` (`:8081`) shall expose `POST /api/v1/clips/upload` (`multipart/form-data`: `file`, `targetDeviceUuid?`) accepting `PNG`, `WebP`, and `JPEG` images up to **2 MB** (`2,097,152` bytes), rejecting oversized or disallowed MIME types with `400`/`413`.
-* **FR-5.2 (Zero Binary Blobs in Kafka/Redis):** `:8081` shall check SHA-256 dedup in Redis, store the binary `BYTEA` in `clip-vault-service` (`:8082`, `clipbridge_vault.clip_attachments` linked to `clip_items` via `ON DELETE CASCADE`) over internal REST (`RestClient` on Virtual Threads), and then publish only lightweight clip metadata (`clipUuid`, `imageUrl: /api/v1/clips/{clipUuid}/image`, dimensions/mimeType) to STOMP & Kafka `clip.events`.
+* **FR-5.2 (Zero Binary Blobs in Redis):** `:8081` shall check SHA-256 dedup in Redis, store the binary `BYTEA` in `clip-vault-service` (`:8082`, `clipbridge_vault.clip_attachments` linked to `clip_items` via `ON DELETE CASCADE`) over internal REST (`RestClient`), and then broadcast only lightweight clip metadata (`clipUuid`, `imageUrl: /api/v1/clips/{clipUuid}/image`, dimensions/mimeType) to STOMP/offline queue with no trailing event call.
 * **FR-5.3 (Authenticated Image Retrieval):** `clip-vault-service` (`:8082`) shall expose `GET /api/v1/clips/{clipUuid}/image` (JWT protected), verifying `attachment.userId == jwt.userId` before returning the image bytes with `Content-Type` and cache headers.
 
 **Acceptance Criteria:**
-1. Uploading a 1.5 MB screenshot stores the binary in `clip_attachments`, broadcasts the clip card in real time without placing binary data on Kafka, and renders in the PWA only for the owning user.
+1. Uploading a 1.5 MB screenshot stores the binary in `clip_attachments`, broadcasts the clip card in real time without placing binary data in Redis, and renders in the PWA only for the owning user.
 2. Uploading a > 2 MB file fails validation cleanly.
 
 ---
 
 ### FR-6: Async Vault Persistence, Classification & URL Enrichment (`clip-vault-service`)
-* **FR-6.1 (Kafka KRaft Topic & Resilient Consumer):** Declare `NewTopic("clip.events", 1, (short) 1)` as a Spring `@Bean`. `clip-vault-service` (`:8082`) shall consume `clip.events` with a `DefaultErrorHandler` (2 short retries, then log & skip/DLQ) and idempotently persist into `clipbridge_vault.clip_items` (enforced by `UNIQUE (clip_uuid)`).
+* **FR-6.1 (Internal Event Endpoint & Idempotent Persistence):** `:8081` asynchronously posts `ClipCreatedEvent` to `:8082` `POST /internal/clips/events` (2 retries @ 1s on Virtual Threads, logging `clipUuid` and endpoint at `ERROR` on exhaustion). `clip-vault-service` (`:8082`) verifies `X-Internal-Secret` and idempotently persists into `clipbridge_vault.clip_items` (enforced by `UNIQUE (clip_uuid)` and `existsByClipUuid`).
 * **FR-6.2 (Polymorphic `JSONB` Metadata & Classification):** `clip_items` shall store `content_type` (`URL`, `COMMAND`, `CODE`, `IMAGE`, `TEXT`), `status` (`UNOPENED`, `OPENED`, `APPLIED`, `ARCHIVED`), `is_pinned`, `is_overdue`, and polymorphic `metadata JSONB` (e.g., `title`, `description`, `domain`, `faviconUrl`, `tags` for `URL`; `language`, `lineCount` for `CODE`/`COMMAND`; `mimeType`, `sizeBytes`, `imageUrl` for `IMAGE`).
 * **FR-6.3 (Async SSRF-Safe Jsoup Enrichment):** For `URL` clips, `:8082` shall asynchronously (on Virtual Threads) fetch `<title>`, OpenGraph `og:description`, `domain`, and `faviconUrl` via Jsoup (≤ 5s timeout, blocking non-HTTP(S) schemes and loopback/private/link-local IPs), update `clip_items.metadata`, and publish a `ClipEnrichedEvent` to Redis Pub/Sub (`user:clips:{userId}`) so `:8081` pushes a live refresh to `/user/queue/updates`.
 
@@ -148,10 +148,9 @@ ClipBridge automatically captures desktop clipboard changes (via a lightweight J
 ## 4. Non-Functional Requirements
 
 ### NFR-1: 8 GB RAM / Windows WSL2 Resource Budget
-* `docker-compose.yml` shall run **3 containers** (`postgres:16-alpine`, `redis:7-alpine`, `apache/kafka:3.9.0` KRaft) bound to `127.0.0.1` with strict memory limits:
+* `docker-compose.yml` shall run **2 containers** (`postgres:16-alpine`, `redis:7-alpine`) bound to `127.0.0.1` with strict memory limits:
   * **PostgreSQL 16:** `256M` (`shared_buffers=64MB`, `max_connections=30`)
   * **Redis 7:** `128M` (`--maxmemory 96mb --maxmemory-policy allkeys-lru`)
-  * **Kafka 3.9 KRaft:** `512M` (`KAFKA_HEAP_OPTS="-Xmx384M -Xms256M"`, `CLUSTER_ID`, `1` partition default)
 * Both Spring Boot services run natively during local dev with `-Xmx256m` and Virtual Threads enabled; `.wslconfig` (`memory=3072MB`) shall be documented for Windows hosts.
 
 ### NFR-2: Security & API Documentation
