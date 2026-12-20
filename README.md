@@ -6,7 +6,7 @@
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20JSONB-4169E1?style=flat-square&logo=postgresql)
 ![React](https://img.shields.io/badge/React%2019-TypeScript%20PWA-61DAFB?style=flat-square&logo=react)
-![Tests](https://img.shields.io/badge/Automated%20Tests-97%20Tests%20%7C%2040%20Classes-blue?style=flat-square)
+![Tests](https://img.shields.io/badge/Automated%20Tests-100%20Tests%20%7C%2040%20Classes-blue?style=flat-square)
 
 ClipBridge is a multi-user, cross-device clipboard and link-dispatch platform that syncs text, code snippets, terminal commands, URLs, and screenshots between your phone and laptop. It eliminates the clutter of messaging yourself links and snippets across devices while tracking saved links from `UNOPENED` through `ARCHIVED`. The platform combines two Spring Boot 3.5.16 microservices (`device-sync-service` and `clip-vault-service`), a standalone Java 21 SystemTray desktop agent, and a React 19 TypeScript PWA backed by PostgreSQL 16 and Redis 7. Everything is tuned to run locally within 8 GB RAM on Windows 11 with Docker Desktop.
 
@@ -17,6 +17,7 @@ ClipBridge is a multi-user, cross-device clipboard and link-dispatch platform th
 - [Design Decisions](#design-decisions)
 - [Known Limitations & Future Work](#known-limitations--future-work)
 - [Getting Started](#getting-started)
+- [Deployment (AWS EC2 + Vercel)](#deployment-aws-ec2--vercel)
 - [API Reference](#api-reference)
 - [Testing & Quality](#testing--quality)
 - [Repository Structure](#repository-structure)
@@ -117,6 +118,7 @@ Text clips (`<= 100 KB`) are delivered live first over STOMP or queued in Redis 
 - **Unindexed partial-text search:** Substring queries fall back to leading-wildcard `ILIKE` without `pg_trgm`, risking sequential scans at scale; add a PostgreSQL `pg_trgm` GIN index.
 - **Unautomated PWA and tray UI:** Mobile Share Target, `sw.js`, and `TrayController` menu clicks rely on manual testing; add Playwright and headless tray-action tests.
 - **Database-stored screenshots:** Images up to 2 MB live in PostgreSQL `BYTEA`, bloating backups over time; offload media blobs to S3 or MinIO.
+- **Open self-registration:** `/api/v1/auth/register` allows anyone who reaches the server to create an account; add invite codes, email verification, or OAuth before public hosting.
 
 ---
 
@@ -184,6 +186,26 @@ cloudflared tunnel --url http://localhost:5173
 
 ---
 
+## Deployment (AWS EC2 + Vercel)
+
+The backend stack (`postgres`, `redis`, `device-sync-service`, `clip-vault-service`, and `caddy`) runs on a single EC2 host via `docker-compose.prod.yml`, with only Caddy ports `80`/`443` exposed and automatic TLS via `SITE_ADDRESS`.  
+Caddy routes REST and `/ws-clip` WebSocket traffic across both services while blocking `/internal/*` and `/actuator/*`.  
+The `clipbridge-web` PWA deploys separately on Vercel (`clipbridge-web/vercel.json`) with exact cross-origin access controlled by `ALLOWED_ORIGINS`.
+
+```bash
+# On EC2 (set POSTGRES_PASSWORD, CLIPBRIDGE_JWT_SECRET, CLIPBRIDGE_INTERNAL_SECRET, ALLOWED_ORIGINS=<vercel-url>, SITE_ADDRESS=<your-domain> in .env)
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+* **Vercel environment variable:** Set `VITE_API_BASE_URL=https://<your-domain>` (Root Directory: `clipbridge-web`).
+* **Desktop agent pairing against production:**
+  ```bash
+  java -Xmx64m -jar clipbridge-desktop-agent/target/clipbridge-desktop-agent-0.1.0-SNAPSHOT.jar \
+    --server=https://<your-domain> --web-url=<vercel-url> --pair=<6-digit-code>
+  ```
+
+---
+
 ## API Reference
 
 <details>
@@ -234,16 +256,16 @@ cloudflared tunnel --url http://localhost:5173
 
 ## Testing & Quality
 
-The repository includes **40 test classes (97 `@Test` methods)**: **93 fast unit / MockMvc / H2 tests** across both microservices and the desktop agent, plus **4 Docker-backed Testcontainers tests** (`@Tag("testcontainers")`, `disabledWithoutDocker = true`) verifying real **PostgreSQL 16** (Flyway + generated `tsvector` + escaped `ILIKE` + `JSONB` + `BYTEA` cascade) and **Redis 7** (`OfflineQueueService` bounded FIFO + 7-day TTL + `DeviceRevocationStore`).
+The repository includes **40 test classes (100 `@Test` methods)**: **96 fast unit / MockMvc / H2 tests** across both microservices and the desktop agent, plus **4 Docker-backed Testcontainers tests** (`@Tag("testcontainers")`, `disabledWithoutDocker = true`) verifying real **PostgreSQL 16** (Flyway + generated `tsvector` + escaped `ILIKE` + `JSONB` + `BYTEA` cascade) and **Redis 7** (`OfflineQueueService` bounded FIFO + 7-day TTL + `DeviceRevocationStore`).
 
 <details>
-<summary><strong>Run Tests & Build Checks per Module (97 Automated Java Tests + Frontend Build)</strong></summary>
+<summary><strong>Run Tests & Build Checks per Module (100 Automated Java Tests + Frontend Build)</strong></summary>
 
 ```bash
-# Device Sync Service (41 unit/H2 tests + 2 Redis/Postgres Testcontainers tests across 17 classes)
+# Device Sync Service (43 unit/H2 tests + 2 Redis/Postgres Testcontainers tests across 17 classes)
 mvn -f device-sync-service/pom.xml test
 
-# Clip Vault Service (34 unit/H2 tests + 2 Postgres Testcontainers tests across 14 classes)
+# Clip Vault Service (35 unit/H2 tests + 2 Postgres Testcontainers tests across 14 classes)
 mvn -f clip-vault-service/pom.xml test
 
 # Run only real-container integration tests (requires Docker Desktop running)

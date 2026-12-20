@@ -1,5 +1,6 @@
 import { Client } from '@stomp/stompjs';
 import type { ClipUpdateEvent, LiveClipItem } from '../types/clip';
+import { getStompBrokerUrl } from './config';
 
 export type StompConnectionState = 'connecting' | 'connected' | 'disconnected';
 
@@ -16,8 +17,7 @@ export function connectClipStomp({
   onUpdate,
   onStateChange,
 }: ConnectClipStompOptions): () => void {
-  const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const brokerURL = `${wsProtocol}//${window.location.host}/ws-clip`;
+  const brokerURL = getStompBrokerUrl();
   let heartbeatTimer: number | null = null;
 
   const clearHeartbeat = () => {

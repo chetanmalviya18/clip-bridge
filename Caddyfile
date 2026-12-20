@@ -1,0 +1,29 @@
+{$SITE_ADDRESS} {
+	# Never write HTTP access logs with request headers (e.g. Authorization)
+	log {
+		output discard
+	}
+
+	@blocked path /internal/* /actuator/*
+	handle @blocked {
+		respond 404
+	}
+
+	@sync {
+		path /api/v1/auth/* /api/v1/devices /api/v1/devices/* /api/v1/clips/push /api/v1/clips/upload /ws-clip /ws-clip/*
+	}
+	handle @sync {
+		reverse_proxy device-sync-service:8081
+	}
+
+	@vault {
+		path /api/v1/clips /api/v1/clips/*
+	}
+	handle @vault {
+		reverse_proxy clip-vault-service:8082
+	}
+
+	handle {
+		respond 404
+	}
+}

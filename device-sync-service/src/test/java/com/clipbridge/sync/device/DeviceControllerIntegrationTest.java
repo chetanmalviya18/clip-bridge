@@ -169,4 +169,58 @@ class DeviceControllerIntegrationTest {
 
         org.junit.jupiter.api.Assertions.assertEquals(429, sixth.get("status").asInt());
     }
+
+    @Test
+    void ignoresSpoofedForwardedForFromUntrustedIpAndUsesProxyHeaderFromDockerSubnet() throws Exception {
+        // Direct client (public IP) spoofing X-Forwarded-For on every call must still hit 429
+        for (int i = 0; i < 5; i++) {
+            int idx = i;
+            mockMvc.perform(post("/api/v1/devices/pair")
+                            .with(req -> {
+                                req.setRemoteAddr("198.51.100.77");
+                                return req;
+                            })
+                            .header("X-Forwarded-For", "203.0.113." + (10 + idx))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(
+                                    new PairDeviceRequest("999999", "Spoof", DeviceType.WEB_PWA, "spoof-" + idx))))
+                    .andExpect(status().isBadRequest());
+        }
+
+        mockMvc.perform(post("/api/v1/devices/pair")
+                        .with(req -> {
+                            req.setRemoteAddr("198.51.100.77");
+                            return req;
+                        })
+                        .header("X-Forwarded-For", "203.0.113.99")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new PairDeviceRequest("999999", "Spoof", DeviceType.WEB_PWA, "spoof-6"))))
+                .andExpect(status().isTooManyRequests());
+
+        // Trusted reverse-proxy subnet (e.g. Caddy on Docker bridge 172.18.0.2) respects Caddy's X-Forwarded-For
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(post("/api/v1/devices/pair")
+                            .with(req -> {
+                                req.setRemoteAddr("172.18.0.2");
+                                return req;
+                            })
+                            .header("X-Forwarded-For", "203.0.113.50")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(
+                                    new PairDeviceRequest("999999", "Proxied", DeviceType.WEB_PWA, "proxy-" + i))))
+                    .andExpect(status().isBadRequest());
+        }
+
+        mockMvc.perform(post("/api/v1/devices/pair")
+                        .with(req -> {
+                            req.setRemoteAddr("172.18.0.2");
+                            return req;
+                        })
+                        .header("X-Forwarded-For", "203.0.113.50")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new PairDeviceRequest("999999", "Proxied", DeviceType.WEB_PWA, "proxy-6"))))
+                .andExpect(status().isTooManyRequests());
+    }
 }
