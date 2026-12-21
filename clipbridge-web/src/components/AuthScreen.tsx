@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowRight, KeyRound, Moon, Sun } from 'lucide-react';
+import { ArrowRight, KeyRound, Moon, Sun, X } from 'lucide-react';
 import { ApiError, authApi, detectBrowserDeviceName, deviceApi } from '../lib/apiClient';
 import { getOrCreateDeviceUuid, saveAuthSession } from '../lib/idbAuth';
 import { getInitialTheme, toggleTheme, type ThemeMode } from '../lib/theme';
@@ -182,9 +182,10 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           </div>
         </div>
 
-        <p className="hidden font-mono text-[11px] text-[rgba(242,241,236,0.45)] lg:block">
-          ClipBridge &middot; Multi-Device Actionable Clipboard
-        </p>
+        <div className="hidden items-center justify-between gap-4 font-mono text-[11px] text-[rgba(242,241,236,0.45)] lg:flex">
+          <span>Windows &middot; macOS &middot; Linux &middot; Web PWA</span>
+          <span>Device-scoped JWT</span>
+        </div>
       </aside>
 
       {/* Right clean form partition directly on paper canvas */}
@@ -245,9 +246,17 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           {error && (
             <div
               role="alert"
-              className="mt-5 rounded-[6px] border border-[var(--cb-danger-border)] bg-[var(--cb-danger-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--cb-danger-text)]"
+              className="mt-5 flex items-start justify-between gap-3 rounded-[6px] border border-[var(--cb-danger-border)] bg-[var(--cb-danger-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--cb-danger-text)]"
             >
-              {error}
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                aria-label="Dismiss error"
+                className="shrink-0 rounded p-0.5 hover:bg-black/5 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
@@ -373,8 +382,8 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               <ArrowRight className="h-4 w-4" />
             </button>
 
-            <p className="pt-1 text-center font-mono text-[11px] text-[var(--cb-text-faint)]">
-              Session token saved in browser IndexedDB for this device
+            <p className="pt-2 text-center font-mono text-[11px] text-[var(--cb-text-faint)]">
+              Device-scoped JWT &middot; IndexedDB session &middot; ClipBridge Web
             </p>
           </form>
         </div>

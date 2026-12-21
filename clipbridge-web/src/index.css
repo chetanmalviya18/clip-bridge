@@ -97,7 +97,7 @@
 .cb-panel {
   background-color: var(--cb-surface);
   border: 1px solid var(--cb-border);
-  border-radius: 8px;
+  border-radius: 6px;
 }
 
 .cb-input {

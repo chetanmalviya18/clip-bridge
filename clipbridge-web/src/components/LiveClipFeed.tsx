@@ -1,21 +1,17 @@
 import { useEffect, useState } from 'react';
 import {
-  Archive,
-  ArchiveRestore,
   Check,
   CheckCircle2,
-  Clock,
   Copy,
   ExternalLink,
+  Globe,
   Inbox,
   Maximize2,
   Pin,
-  PinOff,
-  Trash2,
   X,
 } from 'lucide-react';
 import { clipApi } from '../lib/apiClient';
-import type { ClipContentType, ClipStatus, LiveClipItem } from '../types/clip';
+import type { ClipStatus, LiveClipItem } from '../types/clip';
 
 interface AuthenticatedImageProps {
   token: string;
@@ -71,19 +67,21 @@ function AuthenticatedImage({ token, imageUrl, alt, onZoom }: AuthenticatedImage
   }
 
   return (
-    <div className="group relative inline-block">
-      <button
-        type="button"
-        onClick={() => onZoom(blobUrl, alt)}
-        className="block overflow-hidden rounded-[6px] border border-[var(--cb-border)] bg-[var(--cb-surface-subtle)] cursor-zoom-in"
-      >
-        <img src={blobUrl} alt={alt} className="max-h-64 w-auto object-contain" />
-      </button>
-      <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-[4px] bg-black/70 px-2 py-1 font-mono text-[10px] font-medium text-white opacity-0 transition group-hover:opacity-100">
+    <button
+      type="button"
+      onClick={() => onZoom(blobUrl, alt)}
+      className="group relative block w-full overflow-hidden rounded-[6px] border border-[var(--cb-border)] bg-[var(--cb-surface-subtle)] text-left cursor-zoom-in"
+    >
+      <img
+        src={blobUrl}
+        alt={alt}
+        className="max-h-60 w-full object-contain transition-transform duration-150 group-hover:scale-[1.01]"
+      />
+      <span className="pointer-events-none absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-[4px] border border-white/20 bg-black/75 px-2 py-1 font-mono text-[11px] font-medium text-white">
         <Maximize2 className="h-3 w-3" />
-        Zoom
+        <span>Inspect</span>
       </span>
-    </div>
+    </button>
   );
 }
 
@@ -98,36 +96,24 @@ interface LiveClipFeedProps {
   onDeleteClip: (clipUuid: string) => Promise<void>;
 }
 
-const TYPE_LABEL: Record<ClipContentType, string> = {
-  URL: 'LINK',
-  COMMAND: 'COMMAND',
-  CODE: 'CODE',
-  IMAGE: 'IMAGE',
-  TEXT: 'NOTE',
+const STATUS_LABEL: Record<ClipStatus, string> = {
+  UNOPENED: 'Unopened',
+  OPENED: 'Opened',
+  APPLIED: 'Applied',
+  ARCHIVED: 'Archived',
 };
 
-const STATUS_META: Record<ClipStatus, { label: string; dotClass: string; textClass: string }> = {
-  UNOPENED: {
-    label: 'Unopened',
-    dotClass: 'bg-[var(--cb-text-muted)]',
-    textClass: 'text-[var(--cb-text)]',
-  },
-  OPENED: {
-    label: 'Opened',
-    dotClass: 'bg-[var(--cb-accent)]',
-    textClass: 'text-[var(--cb-accent-text)]',
-  },
-  APPLIED: {
-    label: 'Applied',
-    dotClass: 'bg-[var(--cb-success)]',
-    textClass: 'text-[var(--cb-success-text)]',
-  },
-  ARCHIVED: {
-    label: 'Archived',
-    dotClass: 'bg-[var(--cb-text-faint)]',
-    textClass: 'text-[var(--cb-text-faint)]',
-  },
-};
+function formatImageMeta(mimeType?: string, sizeBytes?: number): string | null {
+  const parts: string[] = [];
+  if (mimeType) {
+    const ext = mimeType.split('/').pop()?.toUpperCase();
+    if (ext) parts.push(ext);
+  }
+  if (typeof sizeBytes === 'number' && sizeBytes > 0) {
+    parts.push(`${Math.max(1, Math.round(sizeBytes / 1024))} KB`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
 
 export function LiveClipFeed({
   token,
@@ -141,7 +127,11 @@ export function LiveClipFeed({
 }: LiveClipFeedProps) {
   const [copiedUuid, setCopiedUuid] = useState<string | null>(null);
   const [hiddenFavicons, setHiddenFavicons] = useState<Record<string, boolean>>({});
-  const [zoomedImage, setZoomedImage] = useState<{ src: string; alt: string } | null>(null);
+  const [zoomedImage, setZoomedImage] = useState<{
+    src: string;
+    alt: string;
+    subtitle: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!zoomedImage) return;
@@ -180,7 +170,7 @@ export function LiveClipFeed({
           No matching clips in this view
         </p>
         <p className="mt-1 text-xs text-[var(--cb-text-muted)]">
-          Push a link, command, or screenshot above—or adjust your filter and search.
+          Dispatch a link, command, or screenshot above—or adjust your filter and search.
         </p>
       </section>
     );
@@ -188,253 +178,268 @@ export function LiveClipFeed({
 
   return (
     <>
-      <section className="space-y-3">
+      <section aria-label="Clip feed" className="space-y-3">
         {clips.map((clip) => {
           const isBusy = busyClipUuid === clip.clipUuid;
-          const statusMeta = STATUS_META[clip.status];
           const sourceLabel =
             deviceNamesByUuid[clip.sourceDeviceUuid] ||
             clip.sourceDeviceName ||
             clip.sourceDeviceUuid.slice(0, 8);
+          const formattedTime = new Date(clip.createdAt).toLocaleString([], {
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          });
           const showFavicon =
             clip.contentType === 'URL' &&
             clip.metadata?.faviconUrl &&
             !hiddenFavicons[clip.clipUuid];
+          const imageMeta =
+            clip.contentType === 'IMAGE'
+              ? formatImageMeta(clip.metadata?.mimeType, clip.metadata?.sizeBytes)
+              : null;
+          const lineCount =
+            clip.metadata?.lineCount ?? Math.max(1, clip.rawContent.split('\n').length);
+          const codeLang =
+            clip.metadata?.language ||
+            (clip.contentType === 'COMMAND' ? 'shell' : 'code');
 
           return (
             <article
               key={clip.clipUuid}
-              className={`cb-panel p-4 sm:p-5 ${
-                clip.isPinned ? 'border-l-[3px] !border-l-[var(--cb-accent)]' : ''
+              className={`cb-panel p-4 flex flex-col gap-3 ${
+                clip.isPinned ? 'border-l-2 !border-l-[var(--cb-accent)]' : ''
               }`}
             >
               {/* Metadata Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="rounded-[4px] border border-[var(--cb-border)] bg-[var(--cb-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[var(--cb-text)]">
-                    {TYPE_LABEL[clip.contentType]}
-                  </span>
-
-                  <span
-                    className={`inline-flex items-center gap-1.5 font-medium ${statusMeta.textClass}`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`} />
-                    {statusMeta.label}
-                  </span>
-
+              <header className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--cb-text-muted)]">
                   {clip.isPinned && (
-                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-[var(--cb-accent-text)]">
-                      &middot; Pinned
-                    </span>
+                    <Pin
+                      className="h-3 w-3 text-[var(--cb-accent-text)]"
+                      aria-label="Pinned"
+                    />
                   )}
-
-                  {clip.isOverdue && (
-                    <span className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--cb-warning-border)] bg-[var(--cb-warning-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--cb-warning-text)]">
-                      <Clock className="h-2.5 w-2.5" />
+                  <span>{clip.contentType}</span>
+                  <span>&middot;</span>
+                  {clip.isOverdue ? (
+                    <span className="font-semibold text-[var(--cb-warning-text)]">
                       Overdue &gt;24h
                     </span>
+                  ) : (
+                    <span
+                      className={
+                        clip.status === 'APPLIED'
+                          ? 'text-[var(--cb-success-text)]'
+                          : undefined
+                      }
+                    >
+                      {STATUS_LABEL[clip.status]}
+                    </span>
                   )}
-
-                  <span className="text-[var(--cb-text-faint)]">
-                    from <span className="font-medium text-[var(--cb-text-muted)]">{sourceLabel}</span>
-                  </span>
+                  <span>&middot;</span>
+                  <span>from {sourceLabel}</span>
+                  <span>&middot;</span>
+                  <time>{formattedTime}</time>
                 </div>
 
-                <time className="font-mono text-[11px] text-[var(--cb-text-faint)]">
-                  {new Date(clip.createdAt).toLocaleString([], {
-                    month: 'short',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </time>
-              </div>
-
-              {/* URL Preview Card */}
-              {clip.contentType === 'URL' &&
-                (clip.metadata?.title || clip.metadata?.domain || clip.metadata?.description) && (
-                  <div className="mt-3 rounded-[6px] border border-[var(--cb-border)] bg-[var(--cb-surface-subtle)] p-3.5">
-                    <div className="flex items-start gap-2.5">
-                      {showFavicon && (
-                        <img
-                          src={clip.metadata.faviconUrl}
-                          alt=""
-                          onError={() =>
-                            setHiddenFavicons((prev) => ({ ...prev, [clip.clipUuid]: true }))
-                          }
-                          className="mt-0.5 h-4 w-4 shrink-0 rounded-[2px]"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1 space-y-1">
-                        {clip.metadata?.title && (
-                          <h3 className="text-sm font-semibold leading-snug text-[var(--cb-text)]">
-                            {clip.metadata.title}
-                          </h3>
-                        )}
-                        {clip.metadata?.description && (
-                          <p className="line-clamp-2 text-xs leading-relaxed text-[var(--cb-text-muted)]">
-                            {clip.metadata.description}
-                          </p>
-                        )}
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          {clip.metadata?.domain && (
-                            <span className="font-mono text-[11px] font-medium text-[var(--cb-accent-text)]">
-                              {clip.metadata.domain}
-                            </span>
-                          )}
-                          {clip.metadata?.tags?.map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded-[4px] border border-[var(--cb-border)] bg-[var(--cb-surface)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--cb-text-muted)]"
-                            >
-                              {tag}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
+                {clip.contentType === 'URL' &&
+                  clip.metadata?.tags &&
+                  clip.metadata.tags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {clip.metadata.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-[4px] border border-[var(--cb-border)] px-2 py-0.5 font-mono text-[11px] text-[var(--cb-text-muted)]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
                     </div>
-                  </div>
-                )}
+                  )}
 
-              {/* Code / Command Metadata */}
-              {clip.contentType !== 'URL' &&
-                (clip.metadata?.language || clip.metadata?.lineCount !== undefined) && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-[var(--cb-text-faint)]">
-                    {clip.metadata?.language && (
-                      <span className="rounded-[4px] border border-[var(--cb-border)] bg-[var(--cb-surface-subtle)] px-1.5 py-0.5 font-semibold text-[var(--cb-text-muted)]">
-                        {clip.metadata.language}
-                      </span>
-                    )}
-                    {clip.metadata?.lineCount !== undefined && (
-                      <span>
-                        {clip.metadata.lineCount}{' '}
-                        {clip.metadata.lineCount === 1 ? 'line' : 'lines'}
-                      </span>
+                {imageMeta && (
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--cb-text-muted)]">
+                    {imageMeta}
+                  </span>
+                )}
+              </header>
+
+              {/* Body by Clip Content Type */}
+              {clip.contentType === 'URL' ? (
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-[var(--cb-border)] bg-[var(--cb-surface-subtle)]">
+                    {showFavicon ? (
+                      <img
+                        src={clip.metadata.faviconUrl}
+                        alt=""
+                        onError={() =>
+                          setHiddenFavicons((prev) => ({ ...prev, [clip.clipUuid]: true }))
+                        }
+                        className="h-4 w-4 rounded-[2px]"
+                      />
+                    ) : (
+                      <Globe
+                        className={`h-4 w-4 ${
+                          clip.isOverdue
+                            ? 'text-[var(--cb-warning-text)]'
+                            : 'text-[var(--cb-accent-text)]'
+                        }`}
+                      />
                     )}
                   </div>
-                )}
-
-              {/* Payload Content */}
-              {clip.contentType === 'IMAGE' && clip.metadata?.imageUrl ? (
-                <div className="mt-3">
-                  <AuthenticatedImage
-                    token={token}
-                    imageUrl={clip.metadata.imageUrl}
-                    alt={clip.rawContent}
-                    onZoom={(src, alt) => setZoomedImage({ src, alt })}
-                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <h3 className="text-[14px] font-semibold leading-snug text-[var(--cb-text)] break-words">
+                      {clip.metadata?.title || clip.rawContent}
+                    </h3>
+                    {clip.metadata?.description && (
+                      <p className="line-clamp-2 text-[13px] leading-snug text-[var(--cb-text-muted)]">
+                        {clip.metadata.description}
+                      </p>
+                    )}
+                    <a
+                      href={clip.rawContent}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        if (clip.status === 'UNOPENED') {
+                          void onChangeStatus(clip.clipUuid, 'OPENED');
+                        }
+                      }}
+                      className="inline-block max-w-full truncate font-mono text-[11px] text-[var(--cb-accent-text)] hover:underline"
+                    >
+                      {clip.metadata?.domain || clip.rawContent}
+                    </a>
+                  </div>
+                </div>
+              ) : clip.contentType === 'IMAGE' && clip.metadata?.imageUrl ? (
+                <AuthenticatedImage
+                  token={token}
+                  imageUrl={clip.metadata.imageUrl}
+                  alt={clip.rawContent}
+                  onZoom={(src, alt) =>
+                    setZoomedImage({
+                      src,
+                      alt,
+                      subtitle: `IMAGE · from ${sourceLabel}${imageMeta ? ` · ${imageMeta}` : ''}`,
+                    })
+                  }
+                />
+              ) : clip.contentType === 'COMMAND' || clip.contentType === 'CODE' ? (
+                <div className="overflow-hidden rounded-[6px] border border-[var(--cb-border)] bg-[var(--cb-surface-subtle)]">
+                  <div className="flex items-center justify-between border-b border-[var(--cb-border)] px-3 py-1.5 font-mono text-[11px] text-[var(--cb-text-muted)]">
+                    <span>{codeLang}</span>
+                    <span className="tabular-nums">
+                      {lineCount} {lineCount === 1 ? 'line' : 'lines'}
+                    </span>
+                  </div>
+                  <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-xs leading-relaxed text-[var(--cb-text)]">
+                    <code>{clip.rawContent}</code>
+                  </pre>
                 </div>
               ) : (
-                <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-[6px] border border-[var(--cb-border)] bg-[var(--cb-surface-subtle)] p-3.5 font-mono text-xs leading-relaxed text-[var(--cb-text)]">
+                <p className="max-w-prose whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--cb-text)]">
                   {clip.rawContent}
-                </pre>
+                </p>
               )}
 
-              {/* Bottom Action Bar */}
-              <div className="mt-3.5 flex flex-wrap items-center gap-1 border-t border-[var(--cb-border)] pt-2.5">
-                {clip.contentType !== 'IMAGE' && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(clip)}
-                    className="cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium cursor-pointer"
-                  >
-                    {copiedUuid === clip.clipUuid ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-[var(--cb-success-text)]" />
-                        <span className="text-[var(--cb-success-text)]">Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                )}
-
-                {clip.contentType === 'URL' && (
-                  <a
-                    href={clip.rawContent}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      if (clip.status === 'UNOPENED') {
-                        void onChangeStatus(clip.clipUuid, 'OPENED');
-                      }
-                    }}
-                    className="cb-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
-                  >
-                    <span>Open link</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-
-                {clip.status !== 'APPLIED' && (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void onChangeStatus(clip.clipUuid, 'APPLIED')}
-                    className="cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[var(--cb-success-text)] disabled:opacity-50 cursor-pointer"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Mark applied</span>
-                  </button>
-                )}
-
-                {clip.status !== 'ARCHIVED' ? (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void onChangeStatus(clip.clipUuid, 'ARCHIVED')}
-                    className="cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
-                  >
-                    <Archive className="h-3.5 w-3.5" />
-                    <span>Archive</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void onChangeStatus(clip.clipUuid, 'OPENED')}
-                    className="cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
-                  >
-                    <ArchiveRestore className="h-3.5 w-3.5" />
-                    <span>Restore</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => void onTogglePin(clip.clipUuid, !clip.isPinned)}
-                  className={`cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer ${
-                    clip.isPinned ? 'text-[var(--cb-accent-text)]' : ''
-                  }`}
-                >
-                  {clip.isPinned ? (
-                    <>
-                      <PinOff className="h-3.5 w-3.5" />
-                      <span>Unpin</span>
-                    </>
-                  ) : (
-                    <>
-                      <Pin className="h-3.5 w-3.5" />
-                      <span>Pin</span>
-                    </>
+              {/* Left / Right Baseline Actions */}
+              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--cb-border)] pt-2.5">
+                <div className="flex flex-wrap items-center gap-1">
+                  {clip.contentType !== 'IMAGE' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(clip)}
+                      className="cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium cursor-pointer"
+                    >
+                      {copiedUuid === clip.clipUuid ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-[var(--cb-success-text)]" />
+                          <span className="text-[var(--cb-success-text)]">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
                   )}
-                </button>
 
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => void onDeleteClip(clip.clipUuid)}
-                  aria-label="Delete clip"
-                  className="ml-auto inline-flex items-center gap-1.5 rounded-[6px] border border-transparent px-2.5 py-1.5 text-xs font-medium text-[var(--cb-text-faint)] transition hover:border-[var(--cb-danger-border)] hover:bg-[var(--cb-danger-soft)] hover:text-[var(--cb-danger-text)] disabled:opacity-50 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Delete</span>
-                </button>
-              </div>
+                  {clip.contentType === 'URL' && (
+                    <a
+                      href={clip.rawContent}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        if (clip.status === 'UNOPENED') {
+                          void onChangeStatus(clip.clipUuid, 'OPENED');
+                        }
+                      }}
+                      className="cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Open link</span>
+                    </a>
+                  )}
+
+                  {clip.status !== 'APPLIED' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void onChangeStatus(clip.clipUuid, 'APPLIED')}
+                      className="cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--cb-accent-text)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Mark applied</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {clip.status !== 'ARCHIVED' ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void onChangeStatus(clip.clipUuid, 'ARCHIVED')}
+                      className="cb-btn-quiet px-2 py-1 text-xs font-medium disabled:opacity-50 cursor-pointer"
+                    >
+                      Archive
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void onChangeStatus(clip.clipUuid, 'OPENED')}
+                      className="cb-btn-quiet px-2 py-1 text-xs font-medium disabled:opacity-50 cursor-pointer"
+                    >
+                      Restore
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void onTogglePin(clip.clipUuid, !clip.isPinned)}
+                    className={`cb-btn-quiet px-2 py-1 text-xs font-medium disabled:opacity-50 cursor-pointer ${
+                      clip.isPinned ? 'text-[var(--cb-accent-text)]' : ''
+                    }`}
+                  >
+                    {clip.isPinned ? 'Unpin' : 'Pin'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void onDeleteClip(clip.clipUuid)}
+                    aria-label="Delete clip"
+                    className="rounded-[6px] px-2 py-1 text-xs font-medium text-[var(--cb-danger-text)] transition hover:bg-[var(--cb-danger-soft)] disabled:opacity-50 cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </footer>
             </article>
           );
         })}
@@ -445,25 +450,30 @@ export function LiveClipFeed({
           role="dialog"
           aria-modal="true"
           aria-label="Screenshot preview"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 sm:p-8"
           onClick={() => setZoomedImage(null)}
         >
           <div
-            className="relative max-h-[90vh] max-w-4xl overflow-auto rounded-[8px] border border-[var(--cb-border)] bg-[var(--cb-surface)] p-3"
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col gap-3 rounded-[6px] border border-[var(--cb-border)] bg-[var(--cb-surface)] p-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => setZoomedImage(null)}
-              aria-label="Close preview"
-              className="cb-btn-secondary absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-mono text-xs text-[var(--cb-text-muted)]">
+                {zoomedImage.subtitle}
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoomedImage(null)}
+                aria-label="Close preview"
+                className="cb-btn-secondary inline-flex h-8 w-8 items-center justify-center cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
             <img
               src={zoomedImage.src}
               alt={zoomedImage.alt}
-              className="max-h-[82vh] w-auto rounded-[6px] object-contain"
+              className="max-h-[75vh] w-full rounded-[6px] border border-[var(--cb-border)] object-contain"
             />
           </div>
         </div>

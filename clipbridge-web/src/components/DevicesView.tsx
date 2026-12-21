@@ -231,18 +231,21 @@ export function DevicesView({
 
       {/* Registered Devices List */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="cb-eyebrow">Registered Devices ({devices.length})</p>
+        <div className="flex items-center justify-between gap-3">
+          <p className="cb-eyebrow">Registered devices</p>
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-[11px] tabular-nums text-[var(--cb-text-muted)]">
+              {devices.filter((d) => d.online).length} online &middot; {devices.length} total
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadDevices()}
+              className="cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>Refresh</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void loadDevices()}
-            className="cb-btn-quiet inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium cursor-pointer"
-          >
-            <RefreshCw className="h-3 w-3" />
-            <span>Refresh</span>
-          </button>
         </div>
 
         {loading ? (
@@ -269,23 +272,24 @@ export function DevicesView({
                           <span className="text-sm font-semibold text-[var(--cb-text)]">
                             {device.deviceName}
                           </span>
+                          <span className="rounded-[4px] border border-[var(--cb-border)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cb-text-muted)]">
+                            {device.deviceType}
+                          </span>
                           {isCurrent && (
                             <span className="rounded-[4px] border border-[var(--cb-border)] bg-[var(--cb-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-[var(--cb-accent-text)]">
                               This device
                             </span>
                           )}
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 font-mono text-[11px] text-[var(--cb-text-muted)]">
-                          <span className="inline-flex items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-medium text-[var(--cb-text-muted)]">
                             <span
                               className={`h-1.5 w-1.5 rounded-full ${
                                 device.online ? 'bg-[var(--cb-success)]' : 'bg-[var(--cb-text-faint)]'
                               }`}
                             />
-                            {device.online ? 'ONLINE' : 'OFFLINE'}
+                            <span className={device.online ? 'text-[var(--cb-success-text)]' : ''}>
+                              {device.online ? 'ONLINE' : 'OFFLINE'}
+                            </span>
                           </span>
-                          <span>&middot;</span>
-                          <span>{device.deviceType}</span>
                         </div>
                       </div>
                     </div>

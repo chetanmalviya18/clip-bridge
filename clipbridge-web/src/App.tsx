@@ -539,30 +539,38 @@ export function App() {
 
       {/* Main Workspace */}
       <div className="flex min-w-0 flex-col bg-[var(--cb-bg)]">
-        <header className="sticky top-0 z-30 flex min-h-[64px] items-center justify-between gap-4 border-b border-[var(--cb-border)] bg-[var(--cb-header-bg)] px-4 py-3 backdrop-blur-sm sm:px-8">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex min-h-[56px] items-center justify-between gap-3 border-b border-[var(--cb-border)] bg-[var(--cb-header-bg)] px-4 py-2.5 backdrop-blur-sm sm:px-8">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="cb-btn-secondary inline-flex h-8 w-8 items-center justify-center lg:hidden cursor-pointer"
+              className="cb-btn-secondary inline-flex h-8 w-8 shrink-0 items-center justify-center lg:hidden cursor-pointer"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <div>
-              <p className="cb-eyebrow">
+
+            <span className="text-sm font-semibold tracking-[-0.02em] text-[var(--cb-text)] lg:hidden">
+              ClipBridge
+            </span>
+
+            <div className="hidden min-w-0 items-baseline gap-3 lg:flex">
+              <span className="cb-eyebrow">
                 {activeView === 'devices' ? 'ClipBridge / Devices' : 'ClipBridge / Vault'}
-              </p>
-              <h1 className="mt-0.5 text-lg font-semibold leading-tight tracking-[-0.025em] text-[var(--cb-text)]">
+              </span>
+              <h1 className="truncate text-[17px] font-semibold tracking-[-0.025em] text-[var(--cb-text)]">
                 {activeView === 'devices' ? 'Devices & Pairing' : activeNavMeta.heading}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-2 rounded-full border border-[var(--cb-border)] bg-[var(--cb-surface)] px-2.5 py-1 font-mono text-[11px] text-[var(--cb-text-muted)]">
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--cb-border)] bg-[var(--cb-surface)] px-2.5 py-1 font-mono text-[11px] text-[var(--cb-text-muted)]">
               <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
-              <span>{badge.label}</span>
+              <span className="sm:hidden">
+                {wsState === 'connected' ? 'Live' : badge.label}
+              </span>
+              <span className="hidden sm:inline">{badge.label}</span>
             </span>
 
             <button
@@ -617,6 +625,7 @@ export function App() {
                 searchQuery={searchQuery}
                 onSearchChange={setSearchQuery}
                 overdueCount={overdueCount}
+                showingCount={clips.length}
                 totalCount={totalElements}
               />
 
