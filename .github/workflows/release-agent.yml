@@ -34,6 +34,21 @@ jobs:
         shell: bash
 
     steps:
+      - name: Resolve and validate app version
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_VERSION="${GITHUB_REF_NAME#v}"
+            APP_VERSION="${RAW_VERSION%%[-+]*}"
+            if [[ ! "${APP_VERSION}" =~ ^[1-9][0-9]*(\.[0-9]+){0,2}$ ]]; then
+              echo "::error::Tag must look like v1.0.0 (major version 1 or higher, one to three dot-separated integers, required by macOS jpackage). Got '${GITHUB_REF_NAME}' -> '${APP_VERSION}'."
+              exit 1
+            fi
+          else
+            APP_VERSION="1.0.0"
+          fi
+          echo "Resolved APP_VERSION=${APP_VERSION}"
+          echo "APP_VERSION=${APP_VERSION}" >> "${GITHUB_ENV}"
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -59,20 +74,6 @@ jobs:
           fi
           printf 'server.url=%s\nweb.url=%s\n' "${CLIPBRIDGE_SERVER_URL}" "${CLIPBRIDGE_WEB_URL}" \
             > "${AGENT_MODULE}/src/main/resources/agent-defaults.properties"
-
-      - name: Resolve app version
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
-            RAW_VERSION="${GITHUB_REF_NAME#v}"
-            APP_VERSION="${RAW_VERSION%%[-+]*}"
-          else
-            APP_VERSION="0.1.0"
-          fi
-          if [ -z "${APP_VERSION}" ]; then
-            echo "::error::Failed to derive numeric app version from ref '${GITHUB_REF_NAME}'."
-            exit 1
-          fi
-          echo "APP_VERSION=${APP_VERSION}" >> "${GITHUB_ENV}"
 
       - name: Build shaded agent JAR
         run: |
@@ -221,14 +222,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          INSTALL_NOTES=$(cat <<'EOF'
-          ## Install notes
+          RAW_VERSION="${GITHUB_REF_NAME#v}"
+          APP_VERSION="${RAW_VERSION%%[-+]*}"
+          INSTALL_TEMPLATE=$(cat <<'EOF'
+          ## Install notes (ClipBridge __APP_VERSION__)
 
-          - **Windows (`ClipBridge-*-windows-x64.msi` / portable `.zip`):** Unsigned installer — if Windows Defender SmartScreen appears, click **More info > Run anyway**.
-          - **macOS (`ClipBridge-*-macos-arm64.dmg`):** Unsigned app — right-click `ClipBridge.app` and click **Open**, or approve it under **System Settings > Privacy & Security** if blocked.
-          - **Linux (`ClipBridge-*-linux-amd64.deb` / portable `.tar.gz`):** Experimental — some desktop environments do not show tray icons. Run with `--headless` or check `~/.clipbridge/agent.log` if no tray icon appears.
+          - **Windows (`ClipBridge-__APP_VERSION__-windows-x64.msi` / `ClipBridge-__APP_VERSION__-windows-x64-portable.zip`):** Unsigned installer — if Windows Defender SmartScreen appears, click **More info > Run anyway**.
+          - **macOS (`ClipBridge-__APP_VERSION__-macos-arm64.dmg`):** Unsigned app — right-click `ClipBridge.app` and click **Open**, or approve it under **System Settings > Privacy & Security** if blocked.
+          - **Linux (`ClipBridge-__APP_VERSION__-linux-amd64.deb` / `ClipBridge-__APP_VERSION__-linux-x64-portable.tar.gz`):** Experimental — some desktop environments do not show tray icons. Run with `--headless` or check `~/.clipbridge/agent.log` if no tray icon appears.
           EOF
           )
+          INSTALL_NOTES="${INSTALL_TEMPLATE//__APP_VERSION__/${APP_VERSION}}"
 
           gh release create "${GITHUB_REF_NAME}" \
             release-artifacts/* \
