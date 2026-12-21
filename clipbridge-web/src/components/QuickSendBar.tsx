@@ -200,16 +200,16 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
       onDragOver={handleDragOver}
       onDragLeave={() => setDraggingOver(false)}
       onDrop={handleDrop}
-      className={`cb-card rounded-2xl p-4 sm:p-5 transition ${
-        draggingOver ? '!border-[var(--cb-accent)] ring-4 ring-[var(--cb-accent-soft)]' : ''
+      className={`cb-panel p-4 sm:p-5 transition ${
+        draggingOver ? '!border-[var(--cb-accent)] bg-[var(--cb-accent-soft)]' : ''
       }`}
     >
       <form onSubmit={handleSubmit} className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold">Quick Dispatch</h2>
+            <h2 className="text-[13px] font-semibold text-[var(--cb-text)]">Quick dispatch</h2>
             <p className="text-[11px] text-[var(--cb-text-faint)]">
-              Send a link, command, snippet, or drop/paste a screenshot
+              Send a link, command, snippet, or paste/drop a screenshot
             </p>
           </div>
 
@@ -221,7 +221,7 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
                   value={targetDeviceUuid}
                   onChange={(e) => setTargetDeviceUuid(e.target.value)}
                   aria-label="Target Device"
-                  className="cb-input rounded-lg py-1.5 pl-8 pr-2.5 text-xs font-medium cursor-pointer"
+                  className="cb-input py-1.5 pl-8 pr-2.5 text-xs font-medium cursor-pointer"
                 >
                   <option value="">All devices</option>
                   {otherDevices.map((d) => (
@@ -237,17 +237,17 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
               type="button"
               disabled={sending}
               onClick={() => void handleReadClipboard()}
-              className="cb-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
+              className="cb-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
             >
               <ClipboardPaste className="h-3.5 w-3.5 text-[var(--cb-text-muted)]" />
-              <span>Paste &amp; Send</span>
+              <span>Paste &amp; send</span>
             </button>
 
             <button
               type="button"
               disabled={sending}
               onClick={() => fileInputRef.current?.click()}
-              className="cb-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
+              className="cb-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
             >
               <ImagePlus className="h-3.5 w-3.5 text-[var(--cb-text-muted)]" />
               <span>Screenshot</span>
@@ -275,8 +275,8 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
           onChange={(e) => setContent(e.target.value)}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          placeholder="Paste a job URL, terminal command, code snippet, or Ctrl+V a screenshot..."
-          className="cb-input w-full resize-y rounded-xl px-3.5 py-2.5 text-sm leading-relaxed"
+          placeholder="Paste a link, terminal command, code snippet, or Ctrl+V a screenshot..."
+          className="cb-input w-full resize-y px-3.5 py-2.5 text-[13px] leading-relaxed"
         />
 
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -296,8 +296,8 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
                 {feedback.text}
               </span>
             ) : (
-              <span className="text-[var(--cb-text-faint)]">
-                Up to 100 KB text &bull; 2 MB PNG/JPEG/WebP
+              <span className="font-mono text-[11px] text-[var(--cb-text-faint)]">
+                max 100 KB text &middot; 2 MB PNG/JPEG/WebP
               </span>
             )}
           </div>
@@ -305,11 +305,11 @@ export function QuickSendBar({ session, devices, onSentClip }: QuickSendBarProps
           <button
             type="submit"
             disabled={sending || !content.trim()}
-            className="cb-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-45 cursor-pointer"
+            className="cb-btn-primary inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold disabled:opacity-45 cursor-pointer"
           >
             <Send className="h-3.5 w-3.5" />
-            <span>{sending ? 'Sending...' : 'Push Clip'}</span>
-            <kbd className="hidden rounded bg-white/20 px-1.5 py-0.5 font-mono text-[10px] font-medium sm:inline">
+            <span>{sending ? 'Sending...' : 'Push clip'}</span>
+            <kbd className="hidden rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-medium sm:inline">
               Ctrl+↵
             </kbd>
           </button>
