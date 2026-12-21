@@ -1,6 +1,7 @@
 # ClipBridge — Real-Time Cross-Device Actionable Clipboard & Link-Dispatch Platform
 
 [![CI](https://github.com/chetanmalviya18/clip-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/chetanmalviya18/clip-bridge/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/chetanmalviya18/clip-bridge)](https://github.com/chetanmalviya18/clip-bridge/releases)
 ![Java](https://img.shields.io/badge/Java-21%20Virtual%20Threads-orange?style=flat-square&logo=openjdk)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.16-brightgreen?style=flat-square&logo=springboot)
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis)
@@ -11,6 +12,7 @@
 ClipBridge is a multi-user, cross-device clipboard and link-dispatch platform that syncs text, code snippets, terminal commands, URLs, and screenshots between your phone and laptop. It eliminates the clutter of messaging yourself links and snippets across devices while tracking saved links from `UNOPENED` through `ARCHIVED`. The platform combines two Spring Boot 3.5.16 microservices (`device-sync-service` and `clip-vault-service`), a standalone Java 21 SystemTray desktop agent, and a React 19 TypeScript PWA backed by PostgreSQL 16 and Redis 7. Everything is tuned to run locally within 8 GB RAM on Windows 11 with Docker Desktop.
 
 - [Demo](#demo)
+- [Try ClipBridge](#try-clipbridge)
 - [Features](#features)
 - [System Architecture](#system-architecture)
 - [Core Engineering Highlights](#core-engineering-highlights)
@@ -34,6 +36,31 @@ ClipBridge is a multi-user, cross-device clipboard and link-dispatch platform th
 | :---: | :---: |
 | <img src="docs/images/vault-feed.png" alt="ClipBridge Web vault feed showing Quick Dispatch bar, search filters, and synced clips from Windows Laptop" width="440" /><br/><sub>Quick Dispatch composer, search filters, and live vault feed synced from Windows Laptop.</sub> | <img src="docs/images/devices-pairing.png" alt="ClipBridge Devices and 6-digit pairing modal showing an active pairing code and both Windows Laptop and Chrome on Windows online" width="440" /><br/><sub>Single-use 6-digit pairing code with 5-minute timer and online device presence.</sub> |
 | <img src="docs/images/desktop-tray.png" alt="ClipBridge Java 21 SystemTray menu showing Pause Sync for 5 min, Auto-Copy Incoming, and Auto-Open URLs" width="260" /><br/><sub>Java 21 SystemTray menu with 5-minute Privacy Pause, Auto-Copy, and Auto-Open URLs.</sub> | |
+
+---
+
+## Try ClipBridge
+
+- **Live Web App:** https://clip-bridge-mauve.vercel.app
+- **Desktop Agent Downloads:** [Latest Release Downloads](https://github.com/chetanmalviya18/clip-bridge/releases/latest)
+
+| Platform | Packages | Download |
+| --- | --- | --- |
+| Windows | MSI installer + portable ZIP | [Latest Release](https://github.com/chetanmalviya18/clip-bridge/releases/latest) |
+| macOS | DMG (Apple Silicon) | [Latest Release](https://github.com/chetanmalviya18/clip-bridge/releases/latest) |
+| Linux | DEB + portable `tar.gz` *(experimental)* | [Latest Release](https://github.com/chetanmalviya18/clip-bridge/releases/latest) |
+
+**Quick setup (no server configuration needed — the agent already knows the server address):**
+1. Open [clip-bridge-mauve.vercel.app](https://clip-bridge-mauve.vercel.app) and register an account.
+2. Download, install, and open the ClipBridge desktop agent.
+3. Copy the 6-digit pairing code from the web app's **Devices** screen and paste it into the agent window.
+
+**Install notes (all installers are unsigned):**
+- **Windows:** If SmartScreen warns on first launch, click **More info > Run anyway**.
+- **macOS:** Right-click `ClipBridge.app` and choose **Open**, or allow it in **System Settings > Privacy & Security**.
+- **Linux:** Tray icons require a desktop environment that supports them (marked experimental).
+
+> **Note:** Registration is open. Clips are stored on the server in plain text (no end-to-end encryption), so avoid copying sensitive secrets — although the desktop agent filters common sensitive patterns locally before upload. The live demo server is a small hosted instance and may be offline at times.
 
 ---
 
